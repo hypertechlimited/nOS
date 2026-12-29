@@ -1,0 +1,907 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RefreshCw, Upload, WifiOff } from 'lucide-react';
+import { APP_MAP, findAppForFile } from '../lib/apps';
+import { appendOsNotification, markAppNotificationsRead, getUnreadCountByApp } from '../lib/notifications';
+import { loadRecentFiles, recordRecentFile } from '../lib/recents';
+import { playOsSound, type SoundKind } from '../lib/sound';
+import { applyWaitingSwUpdate } from '../lib/swUpdates';
+import { captureWindowThumbnail } from '../lib/thumbnails';
+import {
+  joinVfsPath,
+  parentVfsPath,
+  validateEntryName,
+  vfsList,
+  vfsMkdir,
+  vfsMoveToTrash,
+  vfsRename,
+  vfsWriteBuffer,
+  vfsWriteText,
+} from '../lib/vfs';
+import { runViewTransition } from '../lib/viewTransition';
+import { computeDesktopIconRows, getMruWindowIds } from '../lib/windowManager';
+import { useWindowManager } from '../hooks/useWindowManager';
+import { clipboardService } from '../services/clipboardService';
+import { nativeKernel } from '../services/kernel';
+import { timerService } from '../services/timerService';
+import { workflowService } from '../services/workflowService';
+import type {
+  AppId,
+  OsNotificationItem,
+  PublicUser,
+  RecentFileEntry,
+  SystemInfo,
+  ToastItem,
+  UserSettings,
+  VfsEntry,
+  WindowThumbnail,
+} from '../types/os';
+import { OsConfirmDialog, OsPromptDialog, type OsConfirmConfig, type OsPromptConfig } from './OsDialog';
+import { VectorWallpaper } from './VectorWallpaper';
+import { WindowFrame } from './WindowFrame';
+import { AppContextMenu, AppDetailsModal, type AppMenuTarget } from './shell/AppContextMenu';
+import { AppLauncher } from './shell/AppLauncher';
+import { ClipboardModal } from './shell/ClipboardModal';
+import { CommandPalette } from './shell/CommandPalette';
+import { DesktopGrid } from './shell/DesktopGrid';
+import { Dock } from './shell/Dock';
+import { ShortcutsModal } from './shell/ShortcutsModal';
+import { TopBar } from './shell/TopBar';
+import { WindowSwitcher } from './shell/WindowSwitcher';
+
+interface DesktopShellProps {
+  user: PublicUser;
+  settings: UserSettings;
+  systemInfo: SystemInfo | null;
+  updateSettings: (patch: Partial<UserSettings>) => Promise<void>;
+  onSignOut: () => Promise<void>;
+}
+
+export const DesktopShell: React.FC<DesktopShellProps> = ({
+  user,
+  settings,
+  systemInfo,
+  updateSettings,
+  onSignOut,
+}) => {
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const [announcement, setAnnouncement] = useState('');
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [notifications, setNotifications] = useState<OsNotificationItem[]>([]);
+  const [recentFiles, setRecentFiles] = useState<RecentFileEntry[]>(() => loadRecentFiles(user.id));
+  const [clock, setClock] = useState(() => new Date());
+  const [online, setOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
+  const [installPrompt, setInstallPrompt] = useState<any>(null);
+
+  // Overlays & menus
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteQuery, setPaletteQuery] = useState('');
+  const [launcherOpen, setLauncherOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [clockOpen, setClockOpen] = useState(false);
+  const [clipboardOpen, setClipboardOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [iosGuideOpen, setIosGuideOpen] = useState(false);
+  const [dockMenu, setDockMenu] = useState<AppMenuTarget | null>(null);
+  const [appMenu, setAppMenu] = useState<AppMenuTarget | null>(null);
+  const [appDetailsId, setAppDetailsId] = useState<AppId | null>(null);
+  const [switcherState, setSwitcherState] = useState<{ open: boolean; order: string[]; index: number }>({
+    open: false,
+    order: [],
+    index: 0,
+  });
+  const [thumbnails, setThumbnails] = useState<Record<string, WindowThumbnail | null>>({});
+
+  // Desktop VFS state
+  const [desktopEntries, setDesktopEntries] = useState<VfsEntry[]>([]);
+  const [selectedDesktopPath, setSelectedDesktopPath] = useState<string | null>(null);
+  const [desktopMenu, setDesktopMenu] = useState<{ x: number; y: number; entry?: VfsEntry } | null>(null);
+  const [globalDropActive, setGlobalDropActive] = useState(false);
+  const [promptConfig, setPromptConfig] = useState<OsPromptConfig | null>(null);
+  const [confirmConfig, setConfirmConfig] = useState<OsConfirmConfig | null>(null);
+
+  const switcherOpenRef = useRef(switcherState.open);
+  const toastTimersRef = useRef<number[]>([]);
+  const dragDepthRef = useRef(0);
+  const windowsLatestRef = useRef<ReturnType<typeof useWindowManager>['windows']>([]);
+  const focusedLatestRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    switcherOpenRef.current = switcherState.open;
+  }, [switcherState.open]);
+
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      for (const id of timers) window.clearTimeout(id);
+      timers.length = 0;
+    };
+  }, []);
+
+  const announce = useCallback((text: string) => setAnnouncement(text), []);
+
+  const notify = useCallback((message: string, tone: ToastItem['tone'] = 'info', appId: AppId = 'settings') => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev.slice(-3), { id, message, tone }]);
+    const timer = window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3600);
+    toastTimersRef.current.push(timer);
+
+    const activeWin = windowsLatestRef.current.find((w) => w.id === focusedLatestRef.current && !w.minimized);
+    const appIsFocused = activeWin?.appId === appId;
+    const def = APP_MAP[appId];
+    setNotifications((prev) =>
+      appendOsNotification(
+        prev,
+        { appId, title: def?.name || 'System', message, tone },
+        appIsFocused
+      )
+    );
+  }, []);
+
+  const playSound = useCallback((kind: SoundKind) => playOsSound(kind, settings), [settings]);
+
+  const recordRecent = useCallback(
+    (path: string, appId: AppId) => {
+      setRecentFiles(recordRecentFile(user.id, { path, appId }));
+    },
+    [user.id]
+  );
+
+  const handleAppFocused = useCallback((appId: AppId) => {
+    setNotifications((prev) => markAppNotificationsRead(prev, appId));
+  }, []);
+
+  const wm = useWindowManager({
+    userId: user.id,
+    settings,
+    workspaceRef,
+    onAppFocused: handleAppFocused,
+    onRecordRecent: recordRecent,
+    onNotify: notify,
+    onAnnounce: announce,
+  });
+
+  windowsLatestRef.current = wm.windows;
+  focusedLatestRef.current = wm.focusedId;
+
+  const closeOverlays = useCallback(() => {
+    setLauncherOpen(false);
+    setPaletteOpen(false);
+    setUserMenuOpen(false);
+    setNotifOpen(false);
+    setClockOpen(false);
+    setDockMenu(null);
+    setAppMenu(null);
+    setDesktopMenu(null);
+  }, []);
+
+  const togglePinApp = useCallback(
+    (appId: AppId) => {
+      const pinned = settings.pinnedApps.includes(appId)
+        ? settings.pinnedApps.filter((id) => id !== appId)
+        : [...settings.pinnedApps, appId];
+      void updateSettings({ pinnedApps: pinned });
+    },
+    [settings.pinnedApps, updateSettings]
+  );
+
+  const openApp = useCallback(
+    (appId: AppId, args?: Parameters<typeof wm.openApp>[1], opts?: Parameters<typeof wm.openApp>[2]) => {
+      closeOverlays();
+      wm.openApp(appId, args, opts);
+    },
+    [closeOverlays, wm]
+  );
+
+  const applyThemeSettings = useCallback(
+    async (patch: Partial<UserSettings>) => {
+      if (patch.theme || patch.glassMode || patch.wallpaper) {
+        runViewTransition(() => {
+          void updateSettings(patch);
+        }, settings.reducedMotion);
+      } else {
+        await updateSettings(patch);
+      }
+    },
+    [settings.reducedMotion, updateSettings]
+  );
+
+  useEffect(() => {
+    setRecentFiles(loadRecentFiles(user.id));
+    nativeKernel.updateStatus('authd', 'running', `@${user.username} (${user.role})`);
+    void workflowService.init(user.id, notify);
+  }, [user.id, user.username, user.role, notify]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', settings.theme);
+    document.documentElement.setAttribute('data-glass', settings.glassMode);
+    document.documentElement.setAttribute('data-physics', settings.physicsPreset || 'expressive');
+    document.documentElement.classList.toggle('nos-reduced-motion', Boolean(settings.reducedMotion));
+  }, [settings.theme, settings.glassMode, settings.physicsPreset, settings.reducedMotion]);
+
+  // Listen for timer/alarm triggers from timerd service
+  useEffect(() => {
+    return timerService.onTrigger((ev) => {
+      playOsSound('notify', settings);
+      notify(
+        ev.kind === 'countdown' ? `Timer complete: ${ev.label}` : `Alarm: ${ev.label}`,
+        'success',
+        'settings'
+      );
+      announce(ev.label);
+    });
+  }, [announce, notify, settings]);
+
+  // Capture copy events inside nOS into clipboardd history
+  useEffect(() => {
+    const onCopy = () => {
+      const sel = window.getSelection()?.toString();
+      if (sel && sel.trim()) {
+        clipboardService.recordText(sel, wm.focusedWindow?.title || 'Selection');
+      }
+    };
+    window.addEventListener('copy', onCopy);
+    return () => window.removeEventListener('copy', onCopy);
+  }, [wm.focusedWindow]);
+
+  // Live Desktop VFS watcher (home:/Desktop)
+  const refreshDesktop = useCallback(async () => {
+    try {
+      setDesktopEntries(await vfsList('home:/Desktop'));
+    } catch {
+      try {
+        await vfsMkdir('home:/Desktop');
+        setDesktopEntries(await vfsList('home:/Desktop'));
+      } catch {
+        setDesktopEntries([]);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshDesktop();
+    const onChanged = (e: Event) => {
+      const detail = (e as CustomEvent<{ path?: string }>).detail;
+      if (!detail?.path || detail.path.startsWith('home:/Desktop')) {
+        void refreshDesktop();
+      }
+    };
+    window.addEventListener('nos:vfs-changed', onChanged);
+    return () => window.removeEventListener('nos:vfs-changed', onChanged);
+  }, [refreshDesktop, user.id]);
+
+  // Clock, online, and PWA install prompt listeners
+  useEffect(() => {
+    const ms = settings.locale?.showSeconds ? 1000 : 10_000;
+    const timer = setInterval(() => setClock(new Date()), ms);
+    return () => clearInterval(timer);
+  }, [settings.locale?.showSeconds]);
+
+  useEffect(() => {
+    const up = () => setOnline(true);
+    const down = () => setOnline(false);
+    window.addEventListener('online', up);
+    window.addEventListener('offline', down);
+    return () => {
+      window.removeEventListener('online', up);
+      window.removeEventListener('offline', down);
+    };
+  }, []);
+
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e);
+    };
+    const onInstalled = () => {
+      setInstallPrompt(null);
+      notify('nOS installed to your device.', 'success');
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, [notify]);
+
+  const triggerInstall = async () => {
+    if (installPrompt) {
+      installPrompt.prompt();
+      await installPrompt.userChoice.catch(() => {});
+      setInstallPrompt(null);
+    } else {
+      setIosGuideOpen(true);
+    }
+  };
+
+  // Global keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+        setPaletteQuery('');
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'v') {
+        e.preventDefault();
+        setClipboardOpen((v) => !v);
+        return;
+      }
+      if ((e.ctrlKey && e.shiftKey && e.key === 'Escape') || (e.altKey && e.shiftKey && e.key.toLowerCase() === 'm')) {
+        e.preventDefault();
+        openApp('taskmgr');
+        return;
+      }
+      if (e.altKey && e.key === 'Tab') {
+        const curWindows = wm.windowsRef.current;
+        if (curWindows.length === 0) return;
+        e.preventDefault();
+        if (!switcherOpenRef.current) {
+          const order = getMruWindowIds(curWindows);
+          const grabs: Record<string, WindowThumbnail | null> = {};
+          for (const id of order) {
+            grabs[id] = captureWindowThumbnail(id);
+          }
+          setThumbnails(grabs);
+          const nextIdx = order.length > 1 ? (e.shiftKey ? order.length - 1 : 1) : 0;
+          setSwitcherState({ open: true, order, index: nextIdx });
+          return;
+        }
+        setSwitcherState((prev) => {
+          const delta = e.shiftKey ? -1 : 1;
+          const nextIdx = (prev.index + delta + prev.order.length) % prev.order.length;
+          return { ...prev, index: nextIdx };
+        });
+        return;
+      }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        setSwitcherState((prev) => {
+          if (!prev.open) return prev;
+          e.preventDefault();
+          const delta = e.key === 'ArrowRight' ? 1 : -1;
+          const nextIdx = (prev.index + delta + prev.order.length) % prev.order.length;
+          return { ...prev, index: nextIdx };
+        });
+      }
+      if (e.key === 'Escape') {
+        closeOverlays();
+        setClipboardOpen(false);
+        setShortcutsOpen(false);
+        setIosGuideOpen(false);
+        setSwitcherState({ open: false, order: [], index: 0 });
+        return;
+      }
+      const isAltGraph = e.getModifierState?.('AltGraph') || (e.altKey && e.ctrlKey);
+      if (isAltGraph) return;
+      if (e.altKey && e.shiftKey && e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        wm.tileVisibleWindows();
+        return;
+      }
+      if (e.altKey && e.shiftKey && e.key.toLowerCase() === 'r') {
+        e.preventDefault();
+        wm.resetAllBounds();
+        notify('All window bounds reset.', 'info');
+        return;
+      }
+      if (e.altKey && e.shiftKey && e.key.toLowerCase() === 'n' && wm.focusedWindow) {
+        e.preventDefault();
+        openApp(wm.focusedWindow.appId, undefined, { forceNewWindow: true });
+        return;
+      }
+      if (e.altKey && !e.shiftKey && wm.focusedWindow && wm.layoutMode !== 'mobile') {
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          wm.snapWindow(wm.focusedWindow.id, 'left');
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          wm.snapWindow(wm.focusedWindow.id, 'right');
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          wm.toggleMaximize(wm.focusedWindow.id);
+        } else if (e.key.toLowerCase() === 'w') {
+          e.preventDefault();
+          wm.closeWindow(wm.focusedWindow.id);
+        }
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Alt') {
+        setSwitcherState((prev) => {
+          if (!prev.open) return prev;
+          const targetId = prev.order[prev.index];
+          if (targetId) {
+            window.setTimeout(() => wm.focusWindow(targetId), 0);
+          }
+          return { open: false, order: [], index: 0 };
+        });
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [closeOverlays, notify, openApp, wm]);
+
+  // Global host OS drag-and-drop file upload into home:/Documents/
+  const handleGlobalDrop = async (files: FileList) => {
+    let ok = 0;
+    for (const file of Array.from(files)) {
+      if (file.size > 12 * 1024 * 1024) {
+        notify(`Skipped "${file.name}" (over 12 MB limit).`, 'warning');
+        continue;
+      }
+      try {
+        const buf = await file.arrayBuffer();
+        const dest = joinVfsPath('home:/Documents', file.name);
+        await vfsWriteBuffer(dest, buf);
+        recordRecent(dest, findAppForFile(file.name));
+        ok += 1;
+      } catch (err) {
+        notify(err instanceof Error ? err.message : `Upload failed for ${file.name}.`, 'error');
+      }
+    }
+    if (ok > 0) {
+      playSound('sync');
+      notify(`Imported ${ok} file(s) into home:/Documents/`, 'success', 'files');
+    }
+  };
+
+  // Desktop VFS helpers
+  const openDesktopFolderModal = () => {
+    setDesktopMenu(null);
+    setPromptConfig({
+      title: 'New Desktop Folder',
+      description: 'Creates a folder inside home:/Desktop.',
+      label: 'Folder Name',
+      placeholder: 'Workspaces',
+      confirmLabel: 'Create Folder',
+      validate: validateEntryName,
+      onConfirm: async (name) => {
+        await vfsMkdir(joinVfsPath('home:/Desktop', name));
+        playSound('open');
+        notify(`Created Desktop folder "${name}".`, 'success', 'files');
+      },
+    });
+  };
+
+  const openDesktopFileModal = () => {
+    setDesktopMenu(null);
+    setPromptConfig({
+      title: 'New Desktop File',
+      description: 'Creates a file on home:/Desktop and opens it in Textpad.',
+      label: 'File Name',
+      placeholder: 'notes.md',
+      initialValue: 'note.md',
+      confirmLabel: 'Create & Edit',
+      validate: validateEntryName,
+      onConfirm: async (name) => {
+        const dest = joinVfsPath('home:/Desktop', name);
+        await vfsWriteText(dest, '');
+        playSound('open');
+        notify(`Created "${name}" on Desktop.`, 'success', 'textpad');
+        openApp('textpad', { path: dest });
+      },
+    });
+  };
+
+  const openDesktopEntry = (entry: VfsEntry) => {
+    setDesktopMenu(null);
+    if (entry.isDirectory) {
+      openApp('files', { path: entry.path });
+    } else {
+      openApp(findAppForFile(entry.name), { path: entry.path });
+    }
+  };
+
+  const renameDesktopEntry = (entry: VfsEntry) => {
+    setDesktopMenu(null);
+    setPromptConfig({
+      title: `Rename ${entry.isDirectory ? 'Folder' : 'File'}`,
+      description: `Desktop item: ${entry.path}`,
+      label: 'New Name',
+      initialValue: entry.name,
+      confirmLabel: 'Rename',
+      validate: validateEntryName,
+      onConfirm: async (next) => {
+        if (next === entry.name) return;
+        await vfsRename(entry.path, joinVfsPath(parentVfsPath(entry.path), next));
+        notify(`Renamed "${entry.name}" to "${next}".`, 'success', 'files');
+      },
+    });
+  };
+
+  const deleteDesktopEntry = (entry: VfsEntry) => {
+    setDesktopMenu(null);
+    setConfirmConfig({
+      title: `Move "${entry.name}" to Trash?`,
+      description: 'You can restore or permanently delete this item from Files → Trash.',
+      confirmLabel: 'Move to Trash',
+      danger: true,
+      onConfirm: async () => {
+        await vfsMoveToTrash(entry.path);
+        playSound('trash');
+        notify(`Moved "${entry.name}" to Trash.`, 'info', 'files');
+      },
+    });
+  };
+
+  const dockApps = useMemo(() => {
+    const pinnedSet = new Set<AppId>(settings.pinnedApps);
+    const runningIds = wm.windows.map((w) => w.appId);
+    const ordered: AppId[] = [...settings.pinnedApps];
+    for (const id of runningIds) {
+      if (!pinnedSet.has(id)) {
+        ordered.push(id);
+        pinnedSet.add(id);
+      }
+    }
+    return ordered;
+  }, [settings.pinnedApps, wm.windows]);
+
+  const isMobile = wm.layoutMode === 'mobile';
+  const unreadByApp = useMemo(() => getUnreadCountByApp(notifications), [notifications]);
+  const totalUnread = useMemo(() => notifications.filter((n) => !n.read).length, [notifications]);
+  const desktopRows = useMemo(
+    () => computeDesktopIconRows(wm.workspaceSize.height, 92, 24),
+    [wm.workspaceSize.height]
+  );
+
+  return (
+    <div
+      className="nos-desktop-root select-none"
+      onDragEnter={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          dragDepthRef.current += 1;
+          setGlobalDropActive(true);
+        }
+      }}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+      }}
+      onDragLeave={() => {
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+        if (dragDepthRef.current === 0) setGlobalDropActive(false);
+      }}
+      onDrop={(e) => {
+        dragDepthRef.current = 0;
+        setGlobalDropActive(false);
+        if (e.dataTransfer.files?.length) {
+          e.preventDefault();
+          void handleGlobalDrop(e.dataTransfer.files);
+        }
+      }}
+      onClick={() => {
+        closeOverlays();
+        if (selectedDesktopPath) setSelectedDesktopPath(null);
+      }}
+    >
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {announcement}
+      </div>
+
+      <VectorWallpaper wallpaper={settings.wallpaper} theme={settings.theme} className="nos-no-print" />
+
+      <TopBar
+        user={user}
+        settings={settings}
+        systemInfo={systemInfo}
+        isMobile={isMobile}
+        focusedWindow={wm.focusedWindow}
+        clock={clock}
+        notifications={notifications}
+        totalUnread={totalUnread}
+        installPrompt={installPrompt}
+        notifOpen={notifOpen}
+        userMenuOpen={userMenuOpen}
+        clockOpen={clockOpen}
+        onToggleNotif={() => {
+          setNotifOpen((v) => !v);
+          setUserMenuOpen(false);
+          setLauncherOpen(false);
+          setClockOpen(false);
+          setDockMenu(null);
+        }}
+        onToggleUserMenu={() => {
+          setUserMenuOpen((v) => !v);
+          setLauncherOpen(false);
+          setNotifOpen(false);
+          setClockOpen(false);
+        }}
+        onToggleClock={() => {
+          setClockOpen((v) => !v);
+          setNotifOpen(false);
+          setUserMenuOpen(false);
+          setLauncherOpen(false);
+        }}
+        onOpenPalette={() => {
+          closeOverlays();
+          setPaletteOpen(true);
+          setPaletteQuery('');
+        }}
+        onOpenClipboard={() => {
+          closeOverlays();
+          setClipboardOpen(true);
+        }}
+        onOpenShortcuts={() => {
+          closeOverlays();
+          setShortcutsOpen(true);
+        }}
+        onTriggerInstall={triggerInstall}
+        onToggleSound={() => void updateSettings({ soundEnabled: !settings.soundEnabled })}
+        onMinimizeWindow={wm.minimizeWindow}
+        onOpenApp={openApp}
+        onUpdateSettings={applyThemeSettings}
+        onSetNotifications={setNotifications}
+        onSignOut={async () => {
+          setUserMenuOpen(false);
+          await onSignOut();
+        }}
+      />
+
+      {!online && (
+        <div className="nos-no-print fixed left-1/2 top-12 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-xl border border-amber-400/40 bg-amber-950/85 px-3.5 py-1.5 text-xs text-amber-100 backdrop-blur-md">
+          <WifiOff className="h-3.5 w-3.5" />
+          Offline — local OPFS & cached shell remain active.
+        </div>
+      )}
+
+      <main
+        ref={workspaceRef}
+        id="nos-workspace"
+        role="application"
+        aria-label="nOS Desktop Workspace"
+        className="nos-workspace"
+        onContextMenu={(e) => {
+          const target = e.target as HTMLElement;
+          if (target.closest('.nos-window') || target.closest('.nos-desktop-item')) return;
+          e.preventDefault();
+          closeOverlays();
+          setDesktopMenu({ x: e.clientX, y: e.clientY });
+        }}
+      >
+        <DesktopGrid
+          isMobile={isMobile}
+          theme={settings.theme}
+          wallpaper={settings.wallpaper}
+          desktopRows={desktopRows}
+          desktopEntries={desktopEntries}
+          selectedDesktopPath={selectedDesktopPath}
+          desktopMenu={desktopMenu}
+          onSelectPath={setSelectedDesktopPath}
+          onSetMenu={setDesktopMenu}
+          onOpenApp={openApp}
+          onAppContextMenu={(appId, x, y) => {
+            setDesktopMenu(null);
+            setDockMenu(null);
+            setAppMenu({ appId, x, y });
+          }}
+          onOpenEntry={openDesktopEntry}
+          onRenameEntry={renameDesktopEntry}
+          onDeleteEntry={deleteDesktopEntry}
+          onNewFolder={openDesktopFolderModal}
+          onNewFile={openDesktopFileModal}
+          onRefreshDesktop={() => void refreshDesktop()}
+          onTileWindows={wm.tileVisibleWindows}
+        />
+
+        {wm.windows.map((win) => {
+          if (win.minimized) return null;
+          return (
+            <WindowFrame
+              key={win.id}
+              win={win}
+              isFocused={wm.focusedId === win.id}
+              isMobile={isMobile}
+              layoutMode={wm.layoutMode}
+              user={user}
+              settings={settings}
+              windowManagerBridge={
+                win.appId === 'taskmgr' || win.appId === 'terminal' ? wm.windowManagerBridge : undefined
+              }
+              onFocus={wm.focusWindow}
+              onStartMove={wm.handleStartMove}
+              onStartResize={wm.handleStartResize}
+              onOpenApp={openApp}
+              onSnap={wm.snapWindow}
+              onMinimize={wm.minimizeWindow}
+              onToggleMaximize={wm.toggleMaximize}
+              onClose={wm.closeWindow}
+              onResetBounds={wm.resetWindowBounds}
+              onTitleChange={wm.setTitle}
+              onWindowError={wm.handleWindowError}
+              onWindowRecover={wm.handleWindowRecover}
+              updateSettings={applyThemeSettings}
+              recordRecent={recordRecent}
+              notify={notify}
+              playSound={playSound}
+              onSignOut={onSignOut}
+            />
+          );
+        })}
+      </main>
+
+      <AppLauncher
+        open={launcherOpen}
+        settings={settings}
+        recentFiles={recentFiles}
+        onOpenApp={openApp}
+        onAppContextMenu={(appId, x, y) => {
+          setDockMenu(null);
+          setDesktopMenu(null);
+          setAppMenu({ appId, x, y });
+        }}
+        onUpdateSettings={applyThemeSettings}
+        onOpenPalette={() => {
+          setLauncherOpen(false);
+          setPaletteOpen(true);
+          setPaletteQuery('');
+        }}
+        onTileWindows={() => {
+          setLauncherOpen(false);
+          wm.tileVisibleWindows();
+        }}
+        onCascadeWindows={() => {
+          setLauncherOpen(false);
+          wm.cascadeAllWindows();
+        }}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
+        onClose={() => setLauncherOpen(false)}
+      />
+
+      <Dock
+        dockApps={dockApps}
+        windows={wm.windows}
+        focusedWindow={wm.focusedWindow}
+        unreadByApp={unreadByApp}
+        isMobile={isMobile}
+        settings={settings}
+        dockMenu={dockMenu}
+        onToggleLauncher={() => {
+          setLauncherOpen((v) => !v);
+          setDockMenu(null);
+          setAppMenu(null);
+        }}
+        onOpenApp={openApp}
+        onSetDockMenu={(menu) => {
+          setAppMenu(null);
+          setDesktopMenu(null);
+          setDockMenu(menu);
+        }}
+        onCloseAllOfApp={(appId) => {
+          setDockMenu(null);
+          wm.closeAllOfApp(appId);
+        }}
+        onTogglePin={togglePinApp}
+        onInspectApp={(appId) => setAppDetailsId(appId)}
+      />
+
+      <AppContextMenu
+        menu={appMenu}
+        windows={wm.windows}
+        settings={settings}
+        onClose={() => setAppMenu(null)}
+        onOpenApp={openApp}
+        onTogglePin={togglePinApp}
+        onCloseAllOfApp={wm.closeAllOfApp}
+        onInspectApp={(appId) => setAppDetailsId(appId)}
+      />
+
+      <AppDetailsModal
+        appId={appDetailsId}
+        windows={wm.windows}
+        settings={settings}
+        onClose={() => setAppDetailsId(null)}
+        onOpenApp={openApp}
+        onTogglePin={togglePinApp}
+      />
+
+      <WindowSwitcher
+        open={switcherState.open}
+        order={switcherState.order}
+        selectedIndex={switcherState.index}
+        windows={wm.windows}
+        thumbnails={thumbnails}
+        healthMap={wm.healthMap}
+        onSelectWindow={(winId) => {
+          wm.focusWindow(winId);
+          setSwitcherState({ open: false, order: [], index: 0 });
+        }}
+        onClose={() => setSwitcherState({ open: false, order: [], index: 0 })}
+      />
+
+      <CommandPalette
+        open={paletteOpen}
+        query={paletteQuery}
+        recentFiles={recentFiles}
+        onQueryChange={setPaletteQuery}
+        onClose={() => setPaletteOpen(false)}
+        onOpenApp={openApp}
+        onTileWindows={wm.tileVisibleWindows}
+        onResetAllBounds={wm.resetAllBounds}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
+        onOpenClipboard={() => setClipboardOpen(true)}
+        onApplyTheme={(patch) => void applyThemeSettings(patch)}
+        onNotify={notify}
+      />
+
+      <ClipboardModal
+        open={clipboardOpen}
+        onClose={() => setClipboardOpen(false)}
+        onCopied={(msg) => notify(msg, 'success')}
+      />
+
+      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+
+      {globalDropActive && (
+        <div className="pointer-events-none fixed inset-0 z-[110] flex items-center justify-center bg-[#060a14]/75 backdrop-blur-md">
+          <div className="nos-glass flex flex-col items-center gap-2 rounded-3xl px-10 py-8 text-center">
+            <Upload className="h-8 w-8 text-[var(--nos-primary)]" />
+            <div className="text-base font-semibold">Drop files to upload to nOS</div>
+            <div className="text-xs text-[var(--nos-muted)]">Saved safely into home:/Documents/ (max 12 MB per file)</div>
+          </div>
+        </div>
+      )}
+
+      {iosGuideOpen && (
+        <div
+          className="nos-no-print fixed inset-0 z-[95] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+          onClick={() => setIosGuideOpen(false)}
+        >
+          <div onClick={(e) => e.stopPropagation()} className="nos-glass-strong w-full max-w-sm rounded-3xl p-6 text-center">
+            <h3 className="text-base font-semibold">Install nOS as an App</h3>
+            <p className="mt-2 text-xs leading-relaxed text-[var(--nos-muted)]">
+              On desktop Chrome/Edge, click the install icon in the address bar. On Safari (iOS/iPadOS), tap <strong>Share</strong> → <strong>Add to Home Screen</strong>.
+            </p>
+            <button type="button" onClick={() => setIosGuideOpen(false)} className="nos-btn nos-btn-primary mt-4 w-full">
+              Got it
+            </button>
+          </div>
+        </div>
+      )}
+
+      {wm.swState.updateReady && (
+        <div className="nos-no-print fixed bottom-20 right-4 z-[105] flex items-center gap-3 rounded-2xl border border-amber-400/40 bg-amber-950/90 px-4 py-2.5 text-xs text-amber-50 shadow-2xl backdrop-blur-md">
+          <span>New nOS build ready.</span>
+          <button
+            type="button"
+            onClick={applyWaitingSwUpdate}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-3 py-1 text-[11px] font-semibold text-amber-950 hover:bg-amber-300"
+          >
+            <RefreshCw className="h-3 w-3" />
+            Refresh
+          </button>
+        </div>
+      )}
+
+      <div className="nos-no-print pointer-events-none fixed right-3 top-12 z-[100] flex flex-col gap-2">
+        {toasts.map((toast) => {
+          const border =
+            toast.tone === 'success'
+              ? 'border-emerald-400/40'
+              : toast.tone === 'error'
+              ? 'border-red-400/40'
+              : toast.tone === 'warning'
+              ? 'border-amber-400/40'
+              : 'border-[var(--nos-border-strong)]';
+          return (
+            <div key={toast.id} className={`nos-glass-strong pointer-events-auto rounded-xl border ${border} px-3.5 py-2 text-xs shadow-xl`}>
+              {toast.message}
+            </div>
+          );
+        })}
+      </div>
+
+      <OsPromptDialog config={promptConfig} onClose={() => setPromptConfig(null)} />
+      <OsConfirmDialog config={confirmConfig} onClose={() => setConfirmConfig(null)} />
+    </div>
+  );
+};

@@ -1,0 +1,5 @@
+{
+  "name": "nOS",
+  "description": "nOS 2.0 — Adaptive Liquid AI web operating system with hardened multi-user auth, OPFS sync, sandboxed WASM plugins, WebGPU compute lab, and WebAudio synth studio.",
+  "requestFramePermissions": []
+}

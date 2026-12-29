@@ -1,0 +1,444 @@
+import type { SpringPresetId } from '../lib/physics';
+
+export type ThemeId = 'liquid' | 'midnight' | 'ocean' | 'sunset' | 'paper';
+export type GlassMode = 'clear' | 'balanced' | 'solid';
+export type SoundPack = 'crystal' | 'minimal' | 'retro';
+export type LayoutMode = 'desktop' | 'tablet' | 'mobile';
+
+export type AppId =
+  | 'files'
+  | 'terminal'
+  | 'gpulab'
+  | 'synth'
+  | 'plugins'
+  | 'taskmgr'
+  | 'settings'
+  | 'textpad'
+  | 'calculator'
+  | 'draw'
+  | 'preview'
+  | 'htmlviewer'
+  | 'music'
+  | 'video'
+  | 'calendar'
+  | 'contacts'
+  | 'clock'
+  | 'maps'
+  | 'appstore'
+  | 'youtube'
+  | 'gmail';
+
+export type AvatarPresetId = 'orbit' | 'prism' | 'aurora' | 'lotus' | 'bot' | 'wave';
+
+export interface UserAvatar {
+  kind: 'initials' | 'preset' | 'custom';
+  value: string;
+}
+
+export interface UserLocaleSettings {
+  region: string;
+  hour12: boolean;
+  showSeconds: boolean;
+  showBsDate: boolean;
+  worldClocks: string[];
+}
+
+export type ResizeEdge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
+
+export interface WindowBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface WindowHealthEntry {
+  status: 'nominal' | 'unresponsive' | 'crashed';
+  lastError?: string;
+  lastErrorAt?: number;
+  stallCount: number;
+  lastStallAt?: number;
+}
+
+export interface PublicUser {
+  id: string;
+  username: string;
+  displayName: string;
+  role: 'admin' | 'user';
+  createdAt: string;
+  lastLoginAt: string | null;
+}
+
+export interface AuthStatus {
+  needsSetup: boolean;
+  allowRegistration: boolean;
+  user: PublicUser | null;
+  activeSessions: number;
+}
+
+export interface SystemInfo {
+  name: string;
+  version: string;
+  coiEnabled: boolean;
+  nodeVersion: string;
+  authenticated: boolean;
+  uptimeSeconds: number;
+}
+
+export interface ServerMetricSample {
+  timestamp: number;
+  cpuPercent: number;
+  ramPercent: number;
+  ramUsedBytes: number;
+  ramTotalBytes: number;
+  rssBytes: number;
+  uptimeSeconds: number;
+}
+
+export interface ServerMetricsResponse {
+  cpuCores: number;
+  current: ServerMetricSample;
+  history: ServerMetricSample[];
+}
+
+export interface WindowThumbnail {
+  windowId: string;
+  dataUrl: string | null;
+  excerpt: string[];
+  aspect: number;
+  capturedAt: number;
+}
+
+export const CURRENT_SETTINGS_VERSION = 3;
+
+export interface UserSettings {
+  settingsVersion: number;
+  theme: ThemeId;
+  glassMode: GlassMode;
+  wallpaper: string;
+  soundEnabled: boolean;
+  soundVolume: number;
+  soundPack: SoundPack;
+  reducedMotion: boolean;
+  pinnedApps: AppId[];
+  fluidLighting: boolean;
+  physicsPreset?: SpringPresetId;
+  avatar?: UserAvatar;
+  locale?: UserLocaleSettings;
+}
+
+export const DEFAULT_LOCALE: UserLocaleSettings = {
+  region: 'local',
+  hour12: false,
+  showSeconds: false,
+  showBsDate: true,
+  worldClocks: ['Asia/Kathmandu', 'UTC', 'America/New_York', 'Asia/Tokyo'],
+};
+
+export const DEFAULT_AVATAR: UserAvatar = {
+  kind: 'preset',
+  value: 'orbit',
+};
+
+export const DEFAULT_SETTINGS: UserSettings = {
+  settingsVersion: CURRENT_SETTINGS_VERSION,
+  theme: 'liquid',
+  glassMode: 'balanced',
+  wallpaper: 'vector:orbital',
+  soundEnabled: true,
+  soundVolume: 0.72,
+  soundPack: 'crystal',
+  reducedMotion: false,
+  pinnedApps: [
+    'files',
+    'terminal',
+    'clock',
+    'calendar',
+    'contacts',
+    'maps',
+    'appstore',
+    'textpad',
+    'plugins',
+    'youtube',
+    'gmail',
+    'video',
+    'settings',
+  ],
+  fluidLighting: true,
+  physicsPreset: 'expressive',
+  avatar: DEFAULT_AVATAR,
+  locale: DEFAULT_LOCALE,
+};
+
+export interface RecentFileEntry {
+  path: string;
+  name: string;
+  appId: AppId;
+  openedAt: number;
+}
+
+export interface VfsEntry {
+  name: string;
+  path: string;
+  isDirectory: boolean;
+  size: number;
+  mtime: number;
+  mime: string;
+}
+
+export interface TrashEntry {
+  id: string;
+  name: string;
+  originalPath: string;
+  trashName: string;
+  isDirectory: boolean;
+  size: number;
+  deletedAt: number;
+}
+
+export interface StorageUsageSummary {
+  totalBytes: number;
+  fileCount: number;
+  dirCount: number;
+  breakdown: Array<{ folder: string; bytes: number; files: number }>;
+}
+
+export interface SnapshotManifest {
+  id: string;
+  label: string;
+  createdAt: string;
+  fileCount: number;
+  totalBytes: number;
+}
+
+export interface ClipboardEntry {
+  id: string;
+  text: string;
+  source: string;
+  createdAt: number;
+  pinned: boolean;
+}
+
+export type NativeServiceId =
+  | 'hald'
+  | 'vfsd'
+  | 'authd'
+  | 'windowd'
+  | 'audiod'
+  | 'notifyd'
+  | 'clipboardd'
+  | 'timerd'
+  | 'syncd'
+  | 'workflowd';
+
+export type NativeServiceState = 'running' | 'degraded' | 'stopped';
+
+export interface NativeServiceDescriptor {
+  id: NativeServiceId;
+  name: string;
+  role: string;
+  status: NativeServiceState;
+  startedAt: number;
+  restarts: number;
+  detail: string;
+  critical?: boolean;
+}
+
+export interface HalCapabilitiesSnapshot {
+  target: 'browser-host' | 'bios-target';
+  cpuCores: number;
+  deviceMemoryGb: number | null;
+  displayWidth: number;
+  displayHeight: number;
+  pixelRatio: number;
+  online: boolean;
+  connectionType: string | null;
+  webGpuAvailable: boolean;
+  webGpuAdapterName: string | null;
+  wasmAvailable: boolean;
+  opfsAvailable: boolean;
+  localFsAvailable: boolean;
+  coiActive: boolean;
+  sharedArrayBuffer: boolean;
+  wakeLockSupported: boolean;
+  wakeLockActive: boolean;
+  storageUsageBytes: number | null;
+  storageQuotaBytes: number | null;
+}
+
+export interface WindowLaunchArgs {
+  path?: string;
+  tab?: string;
+  search?: string;
+  coords?: {
+    lat: number;
+    lon: number;
+    label?: string;
+  };
+  compose?: {
+    to?: string;
+    subject?: string;
+    body?: string;
+  };
+}
+
+export interface WindowState {
+  id: string;
+  appId: AppId;
+  title: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  minWidth: number;
+  minHeight: number;
+  restoreBounds?: WindowBounds;
+  zIndex: number;
+  minimized: boolean;
+  maximized: boolean;
+  snapped: 'none' | 'left' | 'right';
+  openedAt: number;
+  lastFocusedAt: number;
+  crashCount: number;
+  recoveryKey: number;
+  args?: WindowLaunchArgs;
+}
+
+export interface ToastItem {
+  id: string;
+  message: string;
+  tone: 'info' | 'success' | 'warning' | 'error';
+}
+
+export interface OsNotificationItem {
+  id: string;
+  appId: AppId;
+  title: string;
+  message: string;
+  tone: ToastItem['tone'];
+  createdAt: number;
+  read: boolean;
+}
+
+export interface WindowManagerBridge {
+  windows: WindowState[];
+  focusedId: string | null;
+  healthMap: Record<string, WindowHealthEntry>;
+  workspaceSize: { width: number; height: number };
+  longTaskCount: number;
+  lastLongTaskMs: number;
+  swUpdateReady: boolean;
+  swVersion: string | null;
+  focusWindow: (id: string) => void;
+  closeWindow: (id: string) => void;
+  restartWindow: (id: string) => void;
+  resetWindowBounds: (id: string) => void;
+  resetAllBounds: () => void;
+  clearSavedSession: () => void;
+  applySwUpdate: () => void;
+}
+
+export interface AppRuntimeProps {
+  windowId: string;
+  isFocused: boolean;
+  args?: WindowLaunchArgs;
+  user: PublicUser;
+  settings: UserSettings;
+  layoutMode: LayoutMode;
+  updateSettings: (patch: Partial<UserSettings>) => Promise<void>;
+  openApp: (appId: AppId, args?: WindowLaunchArgs, opts?: { forceNewWindow?: boolean }) => void;
+  recordRecent: (path: string, appId: AppId) => void;
+  notify: (message: string, tone?: ToastItem['tone'], appId?: AppId) => void;
+  playSound: (kind: 'click' | 'open' | 'close' | 'notify' | 'error' | 'trash' | 'sync') => void;
+  onTitleChange?: (title: string) => void;
+  onSignOut: () => Promise<void>;
+  windowManager?: WindowManagerBridge;
+}
+
+export interface SyncFileMeta {
+  relPath: string;
+  size: number;
+  mtime: number;
+  hash: string;
+}
+
+export type SyncAction = 'push' | 'pull' | 'delete-local' | 'delete-remote' | 'conflict' | 'equal';
+
+export interface SyncDiffItem {
+  relPath: string;
+  action: SyncAction;
+  reason: string;
+  local?: SyncFileMeta;
+  remote?: SyncFileMeta;
+}
+
+export type McpToolSafety = 'read' | 'write';
+
+export interface McpToolSpec {
+  name: string;
+  connectorId: 'mcp-vfs' | 'mcp-system' | 'mcp-workspace';
+  description: string;
+  safety: McpToolSafety;
+  inputSchema: Record<string, unknown>;
+  defaultArgs: Record<string, unknown>;
+  run: (args: Record<string, unknown>) => Promise<unknown>;
+}
+
+export interface NlCommandIntent {
+  id: string;
+  kind: 'tool' | 'workflow';
+  title: string;
+  summary: string;
+  toolName?: string;
+  args?: Record<string, unknown>;
+  workflowId?: string;
+  safety: McpToolSafety;
+  mutating: boolean;
+}
+
+export type WorkflowTriggerKind = 'manual' | 'interval' | 'daily' | 'vfs_change';
+
+export interface WorkflowStep {
+  id: string;
+  toolName: string;
+  args: Record<string, unknown>;
+}
+
+export interface WorkflowRule {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  triggerKind: WorkflowTriggerKind;
+  intervalMin?: number;
+  dailyTime?: string; // HH:MM
+  pathPrefix?: string;
+  allowAutoMutate: boolean;
+  steps: WorkflowStep[];
+  lastRunAt?: number;
+  lastTriggeredMinute?: string;
+  createdAt: number;
+}
+
+export interface WorkflowPendingApproval {
+  id: string;
+  ruleId: string;
+  ruleName: string;
+  stepIndex: number;
+  toolName: string;
+  args: Record<string, unknown>;
+  reason: string;
+  createdAt: number;
+}
+
+export interface WorkflowRunLog {
+  id: string;
+  ruleId: string;
+  ruleName: string;
+  triggerKind: WorkflowTriggerKind;
+  status: 'ok' | 'error' | 'awaiting_approval';
+  summary: string;
+  startedAt: number;
+  durationMs: number;
+}
+

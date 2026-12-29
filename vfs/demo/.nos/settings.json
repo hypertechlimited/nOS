@@ -1,0 +1,39 @@
+{
+  "settingsVersion": 3,
+  "theme": "liquid",
+  "glassMode": "balanced",
+  "wallpaper": "vector:orbital",
+  "soundEnabled": true,
+  "soundVolume": 0.72,
+  "soundPack": "crystal",
+  "reducedMotion": false,
+  "pinnedApps": [
+    "files",
+    "terminal",
+    "gpulab",
+    "synth",
+    "plugins",
+    "textpad",
+    "video",
+    "calculator",
+    "taskmgr",
+    "settings"
+  ],
+  "fluidLighting": true,
+  "avatar": {
+    "kind": "preset",
+    "value": "orbit"
+  },
+  "locale": {
+    "region": "local",
+    "hour12": false,
+    "showSeconds": false,
+    "showBsDate": true,
+    "worldClocks": [
+      "Asia/Kathmandu",
+      "UTC",
+      "America/New_York",
+      "Asia/Tokyo"
+    ]
+  }
+}

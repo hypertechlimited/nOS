@@ -1,0 +1,1013 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Clock3,
+  Cpu,
+  Image as ImageIcon,
+  Layout,
+  Menu,
+  Palette,
+  Shield,
+  Trash2,
+  Upload,
+  UserPlus,
+  Volume2,
+  X,
+} from 'lucide-react';
+import { apiFetch, formatBytes } from '../lib/api';
+import { APP_REGISTRY } from '../lib/apps';
+import { BS_MONTHS, adPartsToBs, adToBs, bsToAd, formatBsDate, utcDateToIsoAdKey } from '../lib/bsDate';
+import { SPRING_PRESETS, stepSpring, type SpringPresetId } from '../lib/physics';
+import { vfsGetStorageUsage } from '../lib/vfs';
+import { AppIconBadge } from '../components/AppIconBadge';
+import { AVATAR_GRADIENTS, AVATAR_PRESETS, AvatarBadge } from '../components/AvatarBadge';
+import { OsCheckbox, OsSwitch } from '../components/ui/ExpressiveControls';
+import { VectorWallpaper } from '../components/VectorWallpaper';
+import {
+  DEFAULT_LOCALE,
+  type AppId,
+  type AppRuntimeProps,
+  type GlassMode,
+  type PublicUser,
+  type SoundPack,
+  type StorageUsageSummary,
+  type SystemInfo,
+  type ThemeId,
+} from '../types/os';
+
+type SectionId = 'appearance' | 'wallpaper' | 'region' | 'sound' | 'dock' | 'runtime' | 'account';
+
+function normalizeTabArg(tab?: string): SectionId {
+  if (tab === 'datetime' || tab === 'region') return 'region';
+  if (
+    tab === 'appearance' ||
+    tab === 'wallpaper' ||
+    tab === 'sound' ||
+    tab === 'dock' ||
+    tab === 'runtime' ||
+    tab === 'account'
+  ) {
+    return tab;
+  }
+  return 'appearance';
+}
+
+const REGION_OPTIONS = [
+  { id: 'local', label: 'System Local Timezone' },
+  { id: 'Asia/Kathmandu', label: 'Nepal · Kathmandu (NPT, UTC+5:45)' },
+  { id: 'UTC', label: 'UTC · Coordinated Universal Time' },
+  { id: 'America/New_York', label: 'US East · New York' },
+  { id: 'America/Los_Angeles', label: 'US West · Los Angeles' },
+  { id: 'Europe/London', label: 'Europe · London' },
+  { id: 'Europe/Berlin', label: 'Europe · Berlin' },
+  { id: 'Asia/Dubai', label: 'Middle East · Dubai' },
+  { id: 'Asia/Singapore', label: 'SE Asia · Singapore' },
+  { id: 'Asia/Tokyo', label: 'East Asia · Tokyo' },
+];
+
+const WALLPAPERS = [
+  { id: 'orbital', label: 'nOS Orbital Vector', url: 'vector:orbital', isVector: true },
+  { id: 'horizon', label: 'Horizon', url: '/wallpapers/horizon.jpg', isVector: false },
+  { id: 'aurora', label: 'Aurora', url: '/wallpapers/aurora.jpg', isVector: false },
+  { id: 'dune', label: 'Dune', url: '/wallpapers/dune.jpg', isVector: false },
+];
+
+const THEMES: Array<{ id: ThemeId; name: string; swatch: string; desc: string }> = [
+  { id: 'liquid', name: 'Liquid AI', swatch: '#6da8ff', desc: 'Translucent slate glass with cool cobalt sheen' },
+  { id: 'paper', name: 'Paper (Light)', swatch: '#2563eb', desc: 'Clean daylight workspace with crisp slate ink' },
+  { id: 'midnight', name: 'Midnight', swatch: '#818cf8', desc: 'Deep indigo-obsidian for focus sessions' },
+  { id: 'ocean', name: 'Ocean', swatch: '#22d3ee', desc: 'Crisp marine teal and emerald highlights' },
+  { id: 'sunset', name: 'Sunset', swatch: '#fb923c', desc: 'Warm dusk plum with amber accents' },
+];
+
+export const SettingsApp: React.FC<AppRuntimeProps> = ({
+  args,
+  user,
+  settings,
+  layoutMode,
+  updateSettings,
+  openApp,
+  notify,
+  playSound,
+  onSignOut,
+}) => {
+  const [section, setSection] = useState<SectionId>(() => normalizeTabArg(args?.tab));
+  const [mobileMenu, setMobileMenu] = useState(false);
+  const [sysInfo, setSysInfo] = useState<SystemInfo | null>(null);
+  const [quota, setQuota] = useState<{ usage: number; quota: number } | null>(null);
+  const [vfsUsage, setVfsUsage] = useState<StorageUsageSummary | null>(null);
+  const [liveNow, setLiveNow] = useState(() => new Date());
+  const [convAdDate, setConvAdDate] = useState(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  });
+  const [convBsYear, setConvBsYear] = useState(2083);
+  const [convBsMonth, setConvBsMonth] = useState(9);
+  const [convBsDay, setConvBsDay] = useState(14);
+
+  // Account & Admin states
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [pwBusy, setPwBusy] = useState(false);
+  const [adminUsers, setAdminUsers] = useState<PublicUser[]>([]);
+  const [allowReg, setAllowReg] = useState(false);
+  const [newUserName, setNewUserName] = useState('');
+  const [newUserPass, setNewUserPass] = useState('');
+  const avatarUploadRef = useRef<HTMLInputElement | null>(null);
+
+  const isMobile = layoutMode === 'mobile';
+  const locale = settings.locale || DEFAULT_LOCALE;
+
+  useEffect(() => {
+    if (args?.tab) {
+      setSection(normalizeTabArg(args.tab));
+    }
+  }, [args?.tab]);
+
+  useEffect(() => {
+    if (section !== 'region') return;
+    setLiveNow(new Date());
+    const id = window.setInterval(() => setLiveNow(new Date()), 1000);
+    return () => window.clearInterval(id);
+  }, [section]);
+
+  useEffect(() => {
+    apiFetch<SystemInfo>('/api/system/info').then(setSysInfo).catch(() => {});
+    vfsGetStorageUsage().then(setVfsUsage).catch(() => {});
+    if (navigator.storage?.estimate) {
+      navigator.storage.estimate().then((e) => {
+        setQuota({ usage: e.usage || 0, quota: e.quota || 0 });
+      }).catch(() => {});
+    }
+  }, []);
+
+  const loadAdminUsers = useCallback(async () => {
+    if (user.role !== 'admin') return;
+    try {
+      const data = await apiFetch<{ users: PublicUser[]; allowRegistration: boolean }>('/api/admin/users');
+      setAdminUsers(data.users);
+      setAllowReg(data.allowRegistration);
+    } catch {
+      // ignore
+    }
+  }, [user.role]);
+
+  useEffect(() => {
+    if (section === 'account') loadAdminUsers();
+  }, [section, loadAdminUsers]);
+
+  const handlePasswordChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwBusy(true);
+    try {
+      await apiFetch('/api/auth/password', {
+        method: 'POST',
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      setCurrentPassword('');
+      setNewPassword('');
+      notify('Password updated and other sessions revoked.', 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Password change failed.', 'error');
+    } finally {
+      setPwBusy(false);
+    }
+  };
+
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/api/admin/users', {
+        method: 'POST',
+        body: JSON.stringify({ username: newUserName, password: newUserPass, role: 'user' }),
+      });
+      setNewUserName('');
+      setNewUserPass('');
+      notify('Account created.', 'success');
+      loadAdminUsers();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not create account.', 'error');
+    }
+  };
+
+  const togglePin = (id: AppId) => {
+    const pinned = settings.pinnedApps.includes(id)
+      ? settings.pinnedApps.filter((a) => a !== id)
+      : [...settings.pinnedApps, id];
+    updateSettings({ pinnedApps: pinned });
+  };
+
+  const handleUploadAvatar = async (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      notify('Please pick a PNG, JPG, or WebP image.', 'warning', 'settings');
+      return;
+    }
+    try {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error('Could not decode avatar image.'));
+        img.src = url;
+      });
+      const size = 128;
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas unavailable.');
+      const minSide = Math.min(img.width, img.height);
+      const sx = (img.width - minSide) / 2;
+      const sy = (img.height - minSide) / 2;
+      ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+      URL.revokeObjectURL(url);
+      const dataUrl = canvas.toDataURL('image/webp', 0.85);
+      await updateSettings({ avatar: { kind: 'custom', value: dataUrl } });
+      notify('Updated profile avatar.', 'success', 'settings');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to upload avatar.', 'error', 'settings');
+    }
+  };
+
+  const navItems: Array<{ id: SectionId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+    { id: 'appearance', label: 'Appearance', icon: Palette },
+    { id: 'wallpaper', label: 'Wallpaper', icon: ImageIcon },
+    { id: 'region', label: 'Date & Time', icon: Clock3 },
+    { id: 'sound', label: 'Sound', icon: Volume2 },
+    { id: 'dock', label: 'Desktop & Dock', icon: Layout },
+    { id: 'runtime', label: 'Runtime & PWA', icon: Cpu },
+    { id: 'account', label: 'Avatar & Account', icon: Shield },
+  ];
+
+  const renderNav = () => (
+    <div className="space-y-1 p-3">
+      {navItems.map((item) => {
+        const Icon = item.icon;
+        const active = section === item.id;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => {
+              setSection(item.id);
+              setMobileMenu(false);
+            }}
+            className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition-colors nos-touch-target ${
+              active
+                ? 'bg-[var(--nos-primary)]/20 text-[var(--nos-text)]'
+                : 'text-[var(--nos-muted)] hover:bg-white/8 hover:text-[var(--nos-text)]'
+            }`}
+          >
+            <Icon className="h-4 w-4 shrink-0" />
+            {item.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  return (
+    <div className="relative flex h-full w-full overflow-hidden">
+      {!isMobile && (
+        <aside className="w-52 shrink-0 border-r border-[var(--nos-border)] bg-black/15">
+          {renderNav()}
+        </aside>
+      )}
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        {isMobile && (
+          <div className="flex items-center justify-between border-b border-[var(--nos-border)] px-3 py-2">
+            <button type="button" onClick={() => setMobileMenu(true)} className="nos-btn py-1.5 text-xs">
+              <Menu className="h-4 w-4" />
+              {navItems.find((n) => n.id === section)?.label}
+            </button>
+          </div>
+        )}
+
+        <div className="flex-1 overflow-y-auto p-5 space-y-6">
+          {section === 'appearance' && (
+            <>
+              <div>
+                <h2 className="text-base font-semibold">Theme</h2>
+                <p className="mt-0.5 text-xs text-[var(--nos-muted)]">Choose your system palette and ambient glow.</p>
+                <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+                  {THEMES.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => updateSettings({ theme: t.id })}
+                      className={`flex items-start gap-3 rounded-2xl border p-3.5 text-left transition-colors ${
+                        settings.theme === t.id
+                          ? 'border-[var(--nos-primary)] bg-[var(--nos-primary)]/15'
+                          : 'border-[var(--nos-border)] bg-white/[0.03] hover:bg-white/8'
+                      }`}
+                    >
+                      <span className="mt-0.5 h-5 w-5 shrink-0 rounded-full" style={{ background: t.swatch }} />
+                      <div>
+                        <div className="text-xs font-semibold">{t.name}</div>
+                        <div className="mt-0.5 text-[11px] text-[var(--nos-muted)]">{t.desc}</div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <h3 className="text-sm font-semibold">Glass Translucency</h3>
+                <div className="mt-2.5 grid grid-cols-3 gap-2">
+                  {(['clear', 'balanced', 'solid'] as GlassMode[]).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => updateSettings({ glassMode: mode })}
+                      className={`nos-btn capitalize ${
+                        settings.glassMode === mode ? 'nos-btn-primary' : ''
+                      }`}
+                    >
+                      {mode}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <h3 className="text-sm font-semibold">Motion &amp; Physics Feel</h3>
+                <p className="mt-0.5 text-[11px] text-[var(--nos-muted)]">
+                  Tune spring stiffness and damping for dials, switches, and interactive cards.
+                </p>
+                <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
+                  {(Object.keys(SPRING_PRESETS) as SpringPresetId[]).map((pid) => {
+                    const p = SPRING_PRESETS[pid];
+                    const active = (settings.physicsPreset || 'expressive') === pid;
+                    return (
+                      <button
+                        key={pid}
+                        type="button"
+                        onClick={() => updateSettings({ physicsPreset: pid })}
+                        className={`rounded-2xl border p-3 text-left transition-[transform,border-color,background-color] duration-[var(--nos-spring-ms)] ease-[var(--nos-ease)] active:scale-[0.98] ${
+                          active
+                            ? 'border-[var(--nos-primary)] bg-[var(--nos-primary)]/15'
+                            : 'border-[var(--nos-border)] bg-white/[0.03] hover:bg-white/8'
+                        }`}
+                      >
+                        <div className="text-xs font-semibold">{p.label}</div>
+                        <div className="mt-0.5 text-[11px] text-[var(--nos-muted)]">{p.description}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+                <SpringPhysicsPreview
+                  preset={settings.physicsPreset || 'expressive'}
+                  reducedMotion={settings.reducedMotion}
+                />
+              </div>
+
+              <div className="space-y-2.5">
+                <OsSwitch
+                  checked={settings.fluidLighting}
+                  reducedMotion={settings.reducedMotion}
+                  label="Reactive Fluid Lighting"
+                  description="Subtle cursor-tracking radial glass sheen on desktop windows"
+                  onChange={(next) => updateSettings({ fluidLighting: next })}
+                />
+                <OsSwitch
+                  checked={settings.reducedMotion}
+                  reducedMotion={settings.reducedMotion}
+                  label="Reduced Motion"
+                  description="Disable ambient animations, spring overshoot, and fluid sheen"
+                  onChange={(next) => updateSettings({ reducedMotion: next })}
+                />
+              </div>
+            </>
+          )}
+
+          {section === 'wallpaper' && (
+            <div>
+              <h2 className="text-base font-semibold">Wallpaper</h2>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {WALLPAPERS.map((wp) => (
+                  <button
+                    key={wp.id}
+                    type="button"
+                    onClick={() => updateSettings({ wallpaper: wp.url })}
+                    className={`overflow-hidden rounded-2xl border transition-all ${
+                      settings.wallpaper === wp.url
+                        ? 'border-[var(--nos-primary)] ring-2 ring-[var(--nos-primary)]/40'
+                        : 'border-[var(--nos-border)] hover:border-white/30'
+                    }`}
+                  >
+                    {wp.isVector ? (
+                      <div className="relative h-28 w-full overflow-hidden">
+                        <VectorWallpaper wallpaper="vector:orbital" theme={settings.theme} />
+                      </div>
+                    ) : (
+                      <img src={wp.url} alt={wp.label} className="h-28 w-full object-cover" />
+                    )}
+                    <div className="px-3 py-2 text-left text-xs font-medium">{wp.label}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {section === 'region' && (() => {
+            const tzOpt = locale.region === 'local' ? undefined : locale.region;
+            const liveBs = adToBs(liveNow, tzOpt);
+            const [adY, adM, adD] = convAdDate.split('-').map(Number);
+            const convertedBs = adY && adM && adD ? adPartsToBs(adY, adM, adD) : null;
+            const convertedAd = bsToAd(convBsYear, convBsMonth, convBsDay);
+            let timeReadout: string;
+            try {
+              timeReadout = liveNow.toLocaleTimeString([], {
+                timeZone: tzOpt,
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+                hour12: locale.hour12,
+              });
+            } catch {
+              timeReadout = liveNow.toLocaleTimeString();
+            }
+            return (
+              <div className="space-y-4 text-xs">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-semibold">Date &amp; Time</h2>
+                    <p className="mt-0.5 text-xs text-[var(--nos-muted)]">
+                      Configure timezone, clock formatting, Bikram Sambat (BS) calendar, and quick AD ↔ BS conversion.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openApp('clock')}
+                    className="nos-btn nos-btn-primary py-1.5 px-3 text-[11px] whitespace-nowrap"
+                  >
+                    <Clock3 className="h-3.5 w-3.5" /> Open Clock App
+                  </button>
+                </div>
+
+                {/* Live Clock Preview */}
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--nos-border)] bg-white/[0.04] p-4">
+                  <div>
+                    <div className="font-mono-tabular text-2xl font-semibold tracking-tight text-[var(--nos-text)]">
+                      {timeReadout}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[var(--nos-muted)]">
+                      {liveNow.toLocaleDateString([], {
+                        timeZone: tzOpt,
+                        weekday: 'long',
+                        year: 'numeric',
+                        month: 'short',
+                        day: 'numeric',
+                      })}
+                      {liveBs ? ` · ${formatBsDate(liveBs)} BS` : ''}
+                    </div>
+                  </div>
+                  <select
+                    value={locale.region}
+                    onChange={(e) => updateSettings({ locale: { ...locale, region: e.target.value } })}
+                    aria-label="Primary timezone"
+                    className="nos-input w-full sm:w-64"
+                  >
+                    {REGION_OPTIONS.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Instant Toggle Switches for live display preferences */}
+                <div className="grid gap-2.5 sm:grid-cols-3">
+                  <OsSwitch
+                    size="sm"
+                    checked={locale.hour12}
+                    reducedMotion={settings.reducedMotion}
+                    label="12-Hour Clock"
+                    onChange={(next) => updateSettings({ locale: { ...locale, hour12: next } })}
+                  />
+                  <OsSwitch
+                    size="sm"
+                    checked={locale.showSeconds}
+                    reducedMotion={settings.reducedMotion}
+                    label="Show Seconds"
+                    onChange={(next) => updateSettings({ locale: { ...locale, showSeconds: next } })}
+                  />
+                  <OsSwitch
+                    size="sm"
+                    checked={locale.showBsDate}
+                    reducedMotion={settings.reducedMotion}
+                    label="BS Top Bar Date"
+                    onChange={(next) => updateSettings({ locale: { ...locale, showBsDate: next } })}
+                  />
+                </div>
+
+                {/* Multi-select Checkboxes for Pinned World Clocks */}
+                <div className="rounded-2xl border border-[var(--nos-border)] bg-white/[0.03] p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold">Pinned World Clocks (Top Bar Popover, up to 4)</span>
+                    <span className="font-mono-tabular text-[11px] text-[var(--nos-muted)]">
+                      {locale.worldClocks.length}/4 selected
+                    </span>
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {REGION_OPTIONS.filter((r) => r.id !== 'local').map((r) => {
+                      const checked = locale.worldClocks.includes(r.id);
+                      return (
+                        <div
+                          key={r.id}
+                          className="rounded-xl border border-[var(--nos-border)] px-3 py-2"
+                        >
+                          <OsCheckbox
+                            checked={checked}
+                            reducedMotion={settings.reducedMotion}
+                            label={r.label}
+                            onChange={(isChecked) => {
+                              const next = isChecked
+                                ? [...locale.worldClocks.filter((x) => x !== r.id), r.id].slice(0, 4)
+                                : locale.worldClocks.filter((x) => x !== r.id);
+                              updateSettings({ locale: { ...locale, worldClocks: next } });
+                            }}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Quick AD <-> BS Converter */}
+                <div className="rounded-2xl border border-[var(--nos-border)] bg-white/[0.03] p-4 space-y-3">
+                  <div className="font-semibold">Quick AD ↔ BS Date Converter</div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] text-[var(--nos-muted)]">AD Date → BS</div>
+                      <input
+                        type="date"
+                        value={convAdDate}
+                        onChange={(e) => setConvAdDate(e.target.value)}
+                        className="nos-input py-1.5 text-xs font-mono-tabular"
+                      />
+                      <div className="font-mono-tabular text-[11px] text-[var(--nos-primary)]">
+                        {convertedBs ? `${formatBsDate(convertedBs)} BS (${convertedBs.weekday})` : 'Range: 1943–2039 AD'}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] text-[var(--nos-muted)]">BS Date → AD</div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <input
+                          type="number"
+                          min={2000}
+                          max={2095}
+                          value={convBsYear}
+                          onChange={(e) => setConvBsYear(Number(e.target.value))}
+                          className="nos-input py-1.5 text-xs font-mono-tabular"
+                          aria-label="BS Year"
+                        />
+                        <select
+                          value={convBsMonth}
+                          onChange={(e) => setConvBsMonth(Number(e.target.value))}
+                          className="nos-input py-1.5 text-xs"
+                          aria-label="BS Month"
+                        >
+                          {BS_MONTHS.map((m, idx) => (
+                            <option key={m} value={idx + 1}>
+                              {m.slice(0, 3)}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="number"
+                          min={1}
+                          max={32}
+                          value={convBsDay}
+                          onChange={(e) => setConvBsDay(Number(e.target.value))}
+                          className="nos-input py-1.5 text-xs font-mono-tabular"
+                          aria-label="BS Day"
+                        />
+                      </div>
+                      <div className="font-mono-tabular text-[11px] text-[var(--nos-primary)]">
+                        {convertedAd ? `${utcDateToIsoAdKey(convertedAd)} AD` : 'Invalid BS date'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {section === 'sound' && (
+            <div className="space-y-4">
+              <OsSwitch
+                checked={settings.soundEnabled}
+                reducedMotion={settings.reducedMotion}
+                label="System Sounds"
+                description="WebAudio feedback for windows, sync, and notifications"
+                onChange={(next) => updateSettings({ soundEnabled: next })}
+              />
+
+              <div>
+                <div className="mb-1.5 flex justify-between text-xs">
+                  <span>Volume</span>
+                  <span className="font-mono-tabular">{Math.round(settings.soundVolume * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={settings.soundVolume}
+                  onChange={(e) => updateSettings({ soundVolume: Number(e.target.value) })}
+                  className="w-full"
+                />
+              </div>
+
+              <div>
+                <div className="mb-2 text-xs font-semibold">Sound Pack</div>
+                <div className="grid grid-cols-3 gap-2">
+                  {(['crystal', 'minimal', 'retro'] as SoundPack[]).map((pack) => (
+                    <button
+                      key={pack}
+                      type="button"
+                      onClick={() => updateSettings({ soundPack: pack })}
+                      className={`nos-btn capitalize ${settings.soundPack === pack ? 'nos-btn-primary' : ''}`}
+                    >
+                      {pack}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-2 text-xs font-semibold">Preview Sounds</div>
+                <div className="flex flex-wrap gap-2">
+                  {(['click', 'open', 'close', 'notify', 'sync', 'trash', 'error'] as const).map((k) => (
+                    <button key={k} type="button" onClick={() => playSound(k)} className="nos-btn capitalize text-xs">
+                      {k}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {section === 'dock' && (
+            <div>
+              <h2 className="text-base font-semibold">Pinned Dock Apps</h2>
+              <p className="mt-0.5 text-xs text-[var(--nos-muted)]">Choose which native apps stay pinned in your bottom dock.</p>
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                {APP_REGISTRY.map((app) => {
+                  const pinned = settings.pinnedApps.includes(app.id);
+                  return (
+                    <div
+                      key={app.id}
+                      className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left text-xs ${
+                        pinned ? 'border-[var(--nos-primary)] bg-[var(--nos-primary)]/12' : 'border-[var(--nos-border)] bg-white/[0.03]'
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <AppIconBadge appId={app.id} size="xs" />
+                        <span className="truncate">{app.name}</span>
+                      </span>
+                      <OsSwitch
+                        size="sm"
+                        checked={pinned}
+                        reducedMotion={settings.reducedMotion}
+                        ariaLabel={`Pin ${app.name} to Dock`}
+                        onChange={() => togglePin(app.id)}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {section === 'runtime' && (
+            <div className="space-y-4 text-xs">
+              <h2 className="text-base font-semibold">Runtime & Platform Capabilities</h2>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                {[
+                  ['nOS Version', sysInfo?.version || '2.0.0'],
+                  ['Node Runtime', sysInfo?.nodeVersion || '—'],
+                  ['Cross-Origin Isolated (COI)', typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated ? 'Active' : 'Disabled (ENABLE_COI=true to enable)'],
+                  ['SharedArrayBuffer', typeof SharedArrayBuffer !== 'undefined' ? 'Available' : 'Requires COI'],
+                  ['WebGPU', typeof navigator !== 'undefined' && 'gpu' in navigator ? 'Available' : 'Canvas2D Fallback'],
+                  ['OPFS Storage', typeof navigator !== 'undefined' && Boolean(navigator.storage?.getDirectory) ? 'Supported' : 'Unavailable'],
+                  ['Origin Quota', quota ? `${formatBytes(quota.usage)} / ${formatBytes(quota.quota)}` : 'Unknown'],
+                  ['Service Worker', 'serviceWorker' in navigator ? 'Supported' : 'Unavailable'],
+                  ['View Transitions API', 'startViewTransition' in document ? 'Supported' : 'Instant Fallback'],
+                  ['Async Clipboard API', typeof navigator.clipboard?.writeText === 'function' ? 'Supported' : 'Fallback'],
+                  ['Window Management API', 'getScreenDetails' in window ? ((window.screen as any).isExtended ? 'Multi-Screen Extended' : 'Single Screen Ready') : 'Standard'],
+                ].map(([label, val]) => (
+                  <div key={label} className="rounded-xl border border-[var(--nos-border)] bg-white/[0.03] p-3">
+                    <div className="text-[11px] text-[var(--nos-muted)]">{label}</div>
+                    <div className="mt-0.5 font-mono-tabular font-medium">{val}</div>
+                  </div>
+                ))}
+              </div>
+
+              {vfsUsage && (
+                <div className="rounded-2xl border border-[var(--nos-border)] bg-white/[0.03] p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold">Home Storage Usage</h3>
+                    <span className="font-mono-tabular text-[11px] text-[var(--nos-muted)]">
+                      {formatBytes(vfsUsage.totalBytes)} across {vfsUsage.fileCount} files
+                    </span>
+                  </div>
+                  <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                    {vfsUsage.breakdown.map((b) => (
+                      <div key={b.folder} className="flex items-center justify-between rounded-xl border border-[var(--nos-border)] px-3 py-2">
+                        <span className="font-medium">{b.folder}</span>
+                        <span className="font-mono-tabular text-[11px] text-[var(--nos-muted)]">
+                          {formatBytes(b.bytes)} · {b.files} files
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {section === 'account' && (
+            <div className="space-y-5 text-xs">
+              <input
+                ref={avatarUploadRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) void handleUploadAvatar(file);
+                  e.target.value = '';
+                }}
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--nos-border)] bg-white/[0.03] p-4">
+                <div className="flex items-center gap-3">
+                  <AvatarBadge displayName={user.displayName} avatar={settings.avatar} size="lg" />
+                  <div>
+                    <div className="text-sm font-semibold">{user.displayName}</div>
+                    <div className="font-mono-tabular text-[var(--nos-muted)]">@{user.username} · Role: {user.role}</div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => avatarUploadRef.current?.click()}
+                    className="nos-btn text-xs"
+                  >
+                    <Upload className="h-3.5 w-3.5" /> Upload Photo
+                  </button>
+                  <button type="button" onClick={onSignOut} className="nos-btn nos-btn-danger">
+                    Sign Out
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-[var(--nos-border)] bg-white/[0.03] p-4 space-y-3">
+                <h3 className="text-sm font-semibold">Avatar Studio</h3>
+                <div>
+                  <div className="mb-2 text-[11px] text-[var(--nos-muted)]">Geometric Symbols</div>
+                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+                    {AVATAR_PRESETS.map((preset) => {
+                      const active = settings.avatar?.kind === 'preset' && settings.avatar?.value === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => void updateSettings({ avatar: { kind: 'preset', value: preset.id } })}
+                          className={`flex flex-col items-center gap-1.5 rounded-xl border p-2.5 transition-colors ${
+                            active
+                              ? 'border-[var(--nos-primary)] bg-[var(--nos-primary)]/15'
+                              : 'border-[var(--nos-border)] hover:bg-white/8'
+                          }`}
+                        >
+                          <AvatarBadge
+                            displayName={user.displayName}
+                            avatar={{ kind: 'preset', value: preset.id }}
+                            size="md"
+                          />
+                          <span className="text-[10px] font-medium">{preset.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-2 text-[11px] text-[var(--nos-muted)]">Initial Monograms</div>
+                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+                    {AVATAR_GRADIENTS.map((grad) => {
+                      const active = settings.avatar?.kind === 'initials' && settings.avatar?.value === grad.id;
+                      return (
+                        <button
+                          key={grad.id}
+                          type="button"
+                          onClick={() => void updateSettings({ avatar: { kind: 'initials', value: grad.id } })}
+                          className={`flex flex-col items-center gap-1.5 rounded-xl border p-2.5 transition-colors ${
+                            active
+                              ? 'border-[var(--nos-primary)] bg-[var(--nos-primary)]/15'
+                              : 'border-[var(--nos-border)] hover:bg-white/8'
+                          }`}
+                        >
+                          <AvatarBadge
+                            displayName={user.displayName}
+                            avatar={{ kind: 'initials', value: grad.id }}
+                            size="md"
+                          />
+                          <span className="text-[10px] font-medium">{grad.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <form onSubmit={handlePasswordChange} className="space-y-3 rounded-2xl border border-[var(--nos-border)] bg-white/[0.03] p-4">
+                <h3 className="text-sm font-semibold">Change Password</h3>
+                <input
+                  type="password"
+                  required
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  placeholder="Current password"
+                  className="nos-input"
+                />
+                <input
+                  type="password"
+                  required
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="New password (min 8 characters)"
+                  className="nos-input"
+                />
+                <button type="submit" disabled={pwBusy} className="nos-btn nos-btn-primary">
+                  {pwBusy ? 'Updating…' : 'Update Password'}
+                </button>
+              </form>
+
+              {user.role === 'admin' && (
+                <div className="space-y-3 rounded-2xl border border-[var(--nos-border)] bg-white/[0.03] p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold">Administrator User Management</h3>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-[var(--nos-muted)]">Allow public sign-ups</span>
+                      <OsSwitch
+                        size="sm"
+                        checked={allowReg}
+                        reducedMotion={settings.reducedMotion}
+                        ariaLabel="Allow public sign-ups"
+                        onChange={async (next) => {
+                          await apiFetch('/api/admin/config', {
+                            method: 'POST',
+                            body: JSON.stringify({ allowRegistration: next }),
+                          });
+                          setAllowReg(next);
+                          notify(`Public registration ${next ? 'enabled' : 'disabled'}.`, 'info');
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <form onSubmit={handleCreateUser} className="grid gap-2 sm:grid-cols-3">
+                    <input
+                      type="text"
+                      required
+                      value={newUserName}
+                      onChange={(e) => setNewUserName(e.target.value)}
+                      placeholder="username"
+                      className="nos-input"
+                    />
+                    <input
+                      type="password"
+                      required
+                      value={newUserPass}
+                      onChange={(e) => setNewUserPass(e.target.value)}
+                      placeholder="Password (8+ chars)"
+                      className="nos-input"
+                    />
+                    <button type="submit" className="nos-btn nos-btn-primary">
+                      <UserPlus className="h-3.5 w-3.5" /> Add User
+                    </button>
+                  </form>
+
+                  <div className="space-y-1.5 pt-2">
+                    {adminUsers.map((u) => (
+                      <div key={u.id} className="flex items-center justify-between rounded-xl border border-[var(--nos-border)] px-3 py-2">
+                        <div>
+                          <span className="font-medium">{u.displayName}</span>
+                          <span className="ml-2 font-mono-tabular text-[var(--nos-muted)]">@{u.username} · {u.role}</span>
+                        </div>
+                        {u.id !== user.id && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await apiFetch(`/api/admin/users/${u.id}`, { method: 'DELETE' });
+                              loadAdminUsers();
+                              notify(`Removed @${u.username}.`, 'info');
+                            }}
+                            className="nos-btn nos-btn-danger py-1 px-2"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Mobile slide-up settings nav sheet */}
+      {isMobile && mobileMenu && (
+        <div
+          className="fixed inset-0 z-50 flex items-end bg-black/50 backdrop-blur-sm"
+          onClick={() => setMobileMenu(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="nos-glass-strong flex max-h-[78vh] w-full flex-col overflow-hidden rounded-t-3xl pb-6"
+          >
+            <div className="flex shrink-0 items-center justify-between border-b border-[var(--nos-border)] px-4 py-3">
+              <span className="text-sm font-semibold">Settings</span>
+              <button type="button" onClick={() => setMobileMenu(false)} aria-label="Close settings menu">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+              {renderNav()}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default SettingsApp;
+
+const SpringPhysicsPreview: React.FC<{
+  preset: SpringPresetId;
+  reducedMotion: boolean;
+}> = ({ preset, reducedMotion }) => {
+  const [target, setTarget] = useState<number>(0);
+  const [pos, setPos] = useState<number>(0);
+  const springRef = useRef({ value: 0, velocity: 0 });
+  const rafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (reducedMotion) {
+      setPos(target);
+      springRef.current = { value: target, velocity: 0 };
+      return;
+    }
+    let lastTs = performance.now();
+    const tick = (ts: number) => {
+      const dt = (ts - lastTs) / 1000;
+      lastTs = ts;
+      const next = stepSpring(springRef.current, target, preset, dt);
+      springRef.current = next;
+      setPos(next.value);
+      if (Math.abs(next.velocity) > 0.01 || Math.abs(target - next.value) > 0.05) {
+        rafRef.current = requestAnimationFrame(tick);
+      } else {
+        setPos(target);
+        springRef.current = { value: target, velocity: 0 };
+        rafRef.current = null;
+      }
+    };
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    rafRef.current = requestAnimationFrame(tick);
+    return () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    };
+  }, [target, preset, reducedMotion]);
+
+  const flick = () => {
+    setTarget((prev) => (prev < 50 ? 100 : 0));
+  };
+
+  return (
+    <div className="mt-2.5 flex items-center gap-3 rounded-2xl border border-[var(--nos-border)] bg-black/20 px-3.5 py-2.5">
+      <div className="relative h-7 flex-1 overflow-hidden rounded-full border border-[var(--nos-border)] bg-white/[0.04]">
+        <div
+          style={{
+            transform: `translate3d(calc(${pos}% * 0.84), 0, 0)`,
+          }}
+          className="absolute left-1 top-1 h-5 w-10 rounded-full bg-[var(--nos-primary)] shadow-[0_0_12px_rgba(var(--nos-glow-rgb),0.4)]"
+        />
+      </div>
+      <button
+        type="button"
+        onClick={flick}
+        className="nos-btn shrink-0 whitespace-nowrap px-3 py-1 text-[11px]"
+      >
+        Test {SPRING_PRESETS[preset].label}
+      </button>
+    </div>
+  );
+};
