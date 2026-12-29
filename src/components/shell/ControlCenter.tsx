@@ -7,6 +7,7 @@ import {
   LayoutGrid,
   Moon,
   RotateCcw,
+  RotateCw,
   Settings,
   Sparkles,
   Sun,
@@ -26,6 +27,7 @@ interface ControlCenterProps {
   online: boolean;
   settings: UserSettings;
   installPrompt: any;
+  isStandalone?: boolean;
   onUpdateSettings: (patch: Partial<UserSettings>) => Promise<void>;
   onOpenClipboard: () => void;
   onOpenShortcuts: () => void;
@@ -33,6 +35,7 @@ interface ControlCenterProps {
   onTileWindows: () => void;
   onResetAllBounds: () => void;
   onOpenApp: (appId: AppId, args?: WindowLaunchArgs) => void;
+  onNotify?: (message: string, tone?: 'info' | 'success' | 'warning' | 'error') => void;
   onClose: () => void;
 }
 
@@ -43,6 +46,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
   online,
   settings,
   installPrompt,
+  isStandalone = false,
   onUpdateSettings,
   onOpenClipboard,
   onOpenShortcuts,
@@ -50,14 +54,34 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
   onTileWindows,
   onResetAllBounds,
   onOpenApp,
+  onNotify,
   onClose,
 }) => {
   const [wakeLockActive, setWakeLockActive] = useState(() => platformHal.power.isWakeLockActive());
+  const [isLandscape, setIsLandscape] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    return window.matchMedia?.('(orientation: landscape)').matches ?? window.innerWidth >= window.innerHeight;
+  });
 
   useEffect(() => {
     setWakeLockActive(platformHal.power.isWakeLockActive());
     return platformHal.subscribe(() => setWakeLockActive(platformHal.power.isWakeLockActive()));
   }, [open]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncOrientation = () => {
+      const landscape =
+        window.matchMedia?.('(orientation: landscape)').matches ?? window.innerWidth >= window.innerHeight;
+      setIsLandscape(landscape);
+    };
+    window.addEventListener('orientationchange', syncOrientation);
+    window.addEventListener('resize', syncOrientation);
+    return () => {
+      window.removeEventListener('orientationchange', syncOrientation);
+      window.removeEventListener('resize', syncOrientation);
+    };
+  }, []);
 
   if (!open) return null;
 
@@ -71,12 +95,47 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
     setWakeLockActive(next);
   };
 
+  const toggleLandscapeLock = async () => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const orientation = screen.orientation as ScreenOrientation & {
+      lock?: (mode: 'landscape' | 'portrait' | 'natural' | 'any') => Promise<void>;
+      unlock?: () => void;
+    };
+
+    try {
+      if (isLandscape) {
+        if (typeof orientation?.unlock === 'function') {
+          orientation.unlock();
+        }
+        if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+          await document.exitFullscreen().catch(() => {});
+        }
+        onNotify?.('Screen rotation unlocked.', 'info');
+        return;
+      }
+
+      if (typeof orientation?.lock !== 'function') {
+        onNotify?.('Auto-rotate your device to landscape (rotation lock is unsupported in this browser).', 'info');
+        return;
+      }
+
+      if (!document.fullscreenElement && typeof document.documentElement.requestFullscreen === 'function') {
+        await document.documentElement.requestFullscreen().catch(() => {});
+      }
+      await orientation.lock('landscape');
+      setIsLandscape(true);
+      onNotify?.('Rotated to landscape mode.', 'success');
+    } catch {
+      onNotify?.('Rotate your device physically to enter landscape mode.', 'info');
+    }
+  };
+
   return (
     <div
       onClick={(e) => e.stopPropagation()}
       role="dialog"
       aria-label="Quick Settings Control Center"
-      className="nos-glass-strong nos-panel-enter absolute right-0 top-9 z-[76] max-h-[calc(100vh-56px)] w-[312px] max-w-[92vw] overflow-y-auto overscroll-contain rounded-2xl p-3 text-xs shadow-2xl"
+      className="nos-glass-strong nos-panel-enter fixed inset-x-3 top-[calc(var(--nos-topbar-h)+env(safe-area-inset-top,0px)+8px)] z-[76] mx-auto max-h-[calc(100vh-76px)] w-auto max-w-[336px] overflow-y-auto overscroll-contain rounded-2xl p-3 text-xs shadow-2xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-9 sm:mx-0 sm:w-[312px] sm:max-w-[92vw]"
     >
       <div className="mb-2.5 flex items-center justify-between px-0.5">
         <span className="text-[11px] font-semibold tracking-tight text-[var(--nos-text)]">
@@ -173,17 +232,44 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
           </span>
         </button>
 
-        <div className="flex items-center gap-2.5 rounded-xl border border-[var(--nos-border)] bg-white/[0.03] p-2.5">
+        <button
+          type="button"
+          onClick={() => void toggleLandscapeLock()}
+          aria-pressed={isLandscape}
+          className={`group flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition-[transform,background-color,border-color] duration-[var(--nos-spring-ms)] ease-[var(--nos-ease)] active:scale-95 ${
+            isLandscape
+              ? 'border-[var(--nos-primary)]/45 bg-[var(--nos-primary)]/16'
+              : 'border-[var(--nos-border)] bg-white/[0.03] hover:bg-white/[0.08]'
+          }`}
+        >
           <span
-            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
+            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-transform duration-150 group-hover:scale-105 ${
+              isLandscape ? 'bg-[var(--nos-primary)] text-[#06101f]' : 'bg-white/10 text-[var(--nos-muted)]'
+            }`}
+          >
+            <RotateCw className="h-3.5 w-3.5" />
+          </span>
+          <span className="min-w-0">
+            <span className="block truncate text-[11px] font-semibold">
+              {isLandscape ? 'Unlock Rotate' : 'Landscape'}
+            </span>
+            <span className="block truncate text-[10px] text-[var(--nos-muted)]">
+              {isLandscape ? 'Landscape active' : 'One-click rotate'}
+            </span>
+          </span>
+        </button>
+
+        <div className="col-span-2 flex items-center gap-2.5 rounded-xl border border-[var(--nos-border)] bg-white/[0.03] px-2.5 py-2">
+          <span
+            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${
               online ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-400'
             }`}
           >
             {online ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
           </span>
-          <span className="min-w-0">
-            <span className="block truncate text-[11px] font-semibold">Network</span>
-            <span className="block truncate text-[10px] text-[var(--nos-muted)]">
+          <span className="min-w-0 flex-1 flex items-center justify-between gap-2">
+            <span className="truncate text-[11px] font-semibold">Network</span>
+            <span className="truncate text-[10px] text-[var(--nos-muted)]">
               {online ? 'Connected' : 'Offline Mode'}
             </span>
           </span>
@@ -327,7 +413,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
         </button>
       </div>
 
-      {installPrompt && (
+      {installPrompt && !isStandalone && (
         <button
           type="button"
           onClick={() => {

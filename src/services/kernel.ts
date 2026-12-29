@@ -1,4 +1,5 @@
 import type { NativeServiceDescriptor, NativeServiceId, NativeServiceState } from '../types/os';
+import { eventBus } from './eventBus';
 
 interface ServiceControlHooks {
   onStart?: () => Promise<void> | void;
@@ -145,6 +146,13 @@ class NativeServiceKernel {
       status,
       detail: detail ?? cur.detail,
     });
+    eventBus.emit({
+      source: 'kernel',
+      level: status === 'degraded' ? 'warn' : status === 'stopped' ? 'warn' : 'info',
+      action: 'service.status',
+      summary: `${id} -> ${status}${detail ? ` (${detail})` : ''}`,
+      meta: { serviceId: id, status, detail },
+    });
     this.emit();
   }
 
@@ -165,6 +173,13 @@ class NativeServiceKernel {
       restarts: cur.restarts + 1,
     };
     this.services.set(id, next);
+    eventBus.emit({
+      source: 'kernel',
+      level: 'info',
+      action: 'service.restart',
+      summary: `Restarted ${id} (#${next.restarts})`,
+      meta: { serviceId: id, restarts: next.restarts },
+    });
     this.emit();
     return next;
   }
@@ -175,6 +190,13 @@ class NativeServiceKernel {
     await this.hooks.get(id)?.onStop?.();
     const next: NativeServiceDescriptor = { ...cur, status: 'stopped', detail: 'Stopped by user' };
     this.services.set(id, next);
+    eventBus.emit({
+      source: 'kernel',
+      level: 'warn',
+      action: 'service.stop',
+      summary: `Stopped ${id}`,
+      meta: { serviceId: id },
+    });
     this.emit();
     return next;
   }
@@ -190,6 +212,13 @@ class NativeServiceKernel {
       detail: 'Active',
     };
     this.services.set(id, next);
+    eventBus.emit({
+      source: 'kernel',
+      level: 'info',
+      action: 'service.start',
+      summary: `Started ${id}`,
+      meta: { serviceId: id },
+    });
     this.emit();
     return next;
   }

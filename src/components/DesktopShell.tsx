@@ -18,10 +18,18 @@ import {
   vfsWriteText,
 } from '../lib/vfs';
 import { runViewTransition } from '../lib/viewTransition';
-import { computeDesktopIconRows, getMruWindowIds } from '../lib/windowManager';
+import {
+  SNAP_ZONE_LABELS,
+  clampBackdropBlur,
+  computeDesktopIconRows,
+  computeSnapBounds,
+  getMruWindowIds,
+} from '../lib/windowManager';
 import { useWindowManager } from '../hooks/useWindowManager';
 import { clipboardService } from '../services/clipboardService';
 import { nativeKernel } from '../services/kernel';
+import { realtimeClient } from '../services/realtimeClient';
+import { remoteBridge, type RemoteBridgeState } from '../services/remoteBridge';
 import { timerService } from '../services/timerService';
 import { workflowService } from '../services/workflowService';
 import type {
@@ -81,6 +89,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   const [notifOpen, setNotifOpen] = useState(false);
   const [clockOpen, setClockOpen] = useState(false);
   const [controlOpen, setControlOpen] = useState(false);
+  const [weatherOpen, setWeatherOpen] = useState(false);
   const [activeMenu, setActiveMenu] = useState<MacMenuId>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [clipboardOpen, setClipboardOpen] = useState(false);
@@ -103,12 +112,15 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   const [globalDropActive, setGlobalDropActive] = useState(false);
   const [promptConfig, setPromptConfig] = useState<OsPromptConfig | null>(null);
   const [confirmConfig, setConfirmConfig] = useState<OsConfirmConfig | null>(null);
+  const [remoteState, setRemoteState] = useState<RemoteBridgeState>(() => remoteBridge.getState());
 
   const switcherOpenRef = useRef(switcherState.open);
   const toastTimersRef = useRef<number[]>([]);
   const dragDepthRef = useRef(0);
   const windowsLatestRef = useRef<ReturnType<typeof useWindowManager>['windows']>([]);
   const focusedLatestRef = useRef<string | null>(null);
+  const settingsLatestRef = useRef(settings);
+  settingsLatestRef.current = settings;
 
   useEffect(() => {
     switcherOpenRef.current = switcherState.open;
@@ -177,6 +189,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
     setNotifOpen(false);
     setClockOpen(false);
     setControlOpen(false);
+    setWeatherOpen(false);
     setActiveMenu(null);
     setDockMenu(null);
     setAppMenu(null);
@@ -225,7 +238,92 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
     document.documentElement.setAttribute('data-glass', settings.glassMode);
     document.documentElement.setAttribute('data-physics', settings.physicsPreset || 'expressive');
     document.documentElement.classList.toggle('nos-reduced-motion', Boolean(settings.reducedMotion));
-  }, [settings.theme, settings.glassMode, settings.physicsPreset, settings.reducedMotion]);
+
+    const clampedBlur = clampBackdropBlur(settings.backdropBlurPx);
+    if (clampedBlur !== undefined) {
+      document.documentElement.style.setProperty('--nos-blur', `${clampedBlur}px`);
+    } else {
+      document.documentElement.style.removeProperty('--nos-blur');
+    }
+
+    const THEME_COLORS: Record<string, string> = {
+      liquid: '#070b14',
+      midnight: '#05070e',
+      ocean: '#041016',
+      sunset: '#140a10',
+      paper: '#e9eef5',
+    };
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', THEME_COLORS[settings.theme] || '#070b14');
+    }
+  }, [settings.theme, settings.glassMode, settings.physicsPreset, settings.reducedMotion, settings.backdropBlurPx]);
+
+  // Connect authenticated WebSocket hub & remote mirroring bridge
+  useEffect(() => {
+    remoteBridge.ensureListening();
+    realtimeClient.connect();
+    const unsubRemote = remoteBridge.subscribe(() => {
+      setRemoteState(remoteBridge.getState());
+    });
+    const unsubFrames = realtimeClient.onFrame((frame) => {
+      const type = String(frame.type || '');
+      if (type === 'rtc:offer') {
+        const caller = String(frame.fromDisplayName || 'Someone');
+        const kind = frame.callKind === 'video' ? 'video' : 'audio';
+        playOsSound('notify', settingsLatestRef.current);
+        notify(`Incoming ${kind} call from ${caller}`, 'info', 'messenger');
+      } else if (type === 'remote:incoming-request') {
+        const guest = String(frame.guestDisplayName || 'Guest');
+        playOsSound('notify', settingsLatestRef.current);
+        notify(`${guest} requested remote access to your workspace`, 'warning', 'remote');
+      }
+    });
+    return () => {
+      unsubRemote();
+      unsubFrames();
+      realtimeClient.disconnect();
+    };
+  }, [notify]);
+
+  // Execute validated remote workspace intents when host is actively sharing in control mode
+  useEffect(() => {
+    remoteBridge.setInputHandler((input) => {
+      if (!input.windowId) return;
+      if (input.kind === 'focus') wm.focusWindow(input.windowId);
+      else if (input.kind === 'minimize') wm.minimizeWindow(input.windowId);
+      else if (input.kind === 'maximize') wm.toggleMaximize(input.windowId);
+      else if (input.kind === 'close') wm.closeWindow(input.windowId);
+    });
+    return () => remoteBridge.setInputHandler(null);
+  }, [wm]);
+
+  // Publish scaled workspace snapshots while actively hosting a remote access session
+  useEffect(() => {
+    if (remoteState.role !== 'host' || remoteState.status !== 'active') return;
+    const rect = workspaceRef.current?.getBoundingClientRect();
+    const workspaceWidth = Math.max(320, Math.round(rect?.width || 1280));
+    const workspaceHeight = Math.max(240, Math.round(rect?.height || 720));
+    remoteBridge.publishSnapshot({
+      workspaceWidth,
+      workspaceHeight,
+      theme: settings.theme,
+      windows: wm.windows.map((w) => ({
+        id: w.id,
+        appId: w.appId,
+        title: w.title,
+        x: w.x,
+        y: w.y,
+        width: w.width,
+        height: w.height,
+        zIndex: w.zIndex,
+        minimized: w.minimized,
+        maximized: w.maximized,
+        snapped: w.snapped,
+        focused: wm.focusedId === w.id,
+      })),
+    });
+  }, [remoteState.role, remoteState.status, wm.windows, wm.focusedId, settings.theme]);
 
   // Listen for timer/alarm triggers from timerd service
   useEffect(() => {
@@ -330,6 +428,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
         e.preventDefault();
         setLauncherOpen(false);
         setControlOpen(false);
+        setWeatherOpen(false);
         setActiveMenu(null);
         setNotifOpen(false);
         setClockOpen(false);
@@ -337,6 +436,24 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
         setPaletteOpen((v) => !v);
         setPaletteQuery('');
         return;
+      }
+      if ((e.metaKey || e.ctrlKey) && (e.key === '/' || e.key === '?')) {
+        e.preventDefault();
+        closeOverlays();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key === '?') {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toUpperCase();
+        const isEditable =
+          tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target?.isContentEditable);
+        if (!isEditable) {
+          e.preventDefault();
+          closeOverlays();
+          setShortcutsOpen((v) => !v);
+          return;
+        }
       }
       if ((e.metaKey || e.ctrlKey) && e.key === ',') {
         e.preventDefault();
@@ -418,6 +535,18 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
         } else if (e.key === 'ArrowRight') {
           e.preventDefault();
           wm.snapWindow(wm.focusedWindow.id, 'right');
+        } else if (e.key === '1') {
+          e.preventDefault();
+          wm.snapWindow(wm.focusedWindow.id, 'top-left');
+        } else if (e.key === '2') {
+          e.preventDefault();
+          wm.snapWindow(wm.focusedWindow.id, 'top-right');
+        } else if (e.key === '3') {
+          e.preventDefault();
+          wm.snapWindow(wm.focusedWindow.id, 'bottom-left');
+        } else if (e.key === '4') {
+          e.preventDefault();
+          wm.snapWindow(wm.focusedWindow.id, 'bottom-right');
         } else if (e.key === 'ArrowUp') {
           e.preventDefault();
           wm.toggleMaximize(wm.focusedWindow.id);
@@ -566,6 +695,17 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   }, [settings.pinnedApps, wm.windows]);
 
   const isMobile = wm.layoutMode === 'mobile';
+  const isStandalone = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    return (
+      window.matchMedia?.('(display-mode: standalone)').matches ||
+      Boolean((navigator as { standalone?: boolean }).standalone)
+    );
+  }, []);
+  const snapOverlayBounds = useMemo(() => {
+    if (!wm.snapPreviewZone || isMobile) return null;
+    return computeSnapBounds(wm.snapPreviewZone, wm.workspaceSize.width, wm.workspaceSize.height);
+  }, [isMobile, wm.snapPreviewZone, wm.workspaceSize.height, wm.workspaceSize.width]);
   const unreadByApp = useMemo(() => getUnreadCountByApp(notifications), [notifications]);
   const totalUnread = useMemo(() => notifications.filter((n) => !n.read).length, [notifications]);
   const desktopRows = useMemo(
@@ -619,10 +759,12 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
         notifications={notifications}
         totalUnread={totalUnread}
         installPrompt={installPrompt}
+        isStandalone={isStandalone}
         notifOpen={notifOpen}
         userMenuOpen={userMenuOpen}
         clockOpen={clockOpen}
         controlOpen={controlOpen}
+        weatherOpen={weatherOpen}
         activeMenu={activeMenu}
         onSelectMenu={(menu) => {
           if (menu) {
@@ -651,6 +793,11 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
           const next = !clockOpen;
           closeOverlays();
           setClockOpen(next);
+        }}
+        onToggleWeather={() => {
+          const next = !weatherOpen;
+          closeOverlays();
+          setWeatherOpen(next);
         }}
         onOpenPalette={() => {
           closeOverlays();
@@ -768,6 +915,44 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
             />
           );
         })}
+        {snapOverlayBounds && wm.snapPreviewZone && (
+          <div
+            aria-hidden="true"
+            style={{
+              left: snapOverlayBounds.x,
+              top: snapOverlayBounds.y,
+              width: snapOverlayBounds.width,
+              height: snapOverlayBounds.height,
+            }}
+            className="pointer-events-none fixed sm:absolute z-[45] flex items-center justify-center rounded-2xl border-2 border-[var(--nos-primary)]/75 bg-[var(--nos-primary)]/16 backdrop-blur-md transition-[left,top,width,height] duration-120 ease-out shadow-xl"
+          >
+            <span className="rounded-xl border border-[var(--nos-primary)]/40 bg-black/45 px-3 py-1.5 text-xs font-semibold tracking-tight text-white shadow-sm">
+              {SNAP_ZONE_LABELS[wm.snapPreviewZone]}
+            </span>
+          </div>
+        )}
+        {remoteState.role === 'host' &&
+          remoteState.status === 'active' &&
+          remoteState.mode === 'control' &&
+          remoteState.pointer && (
+            <div
+              aria-hidden="true"
+              style={{
+                left: `${remoteState.pointer.x * 100}%`,
+                top: `${remoteState.pointer.y * 100}%`,
+              }}
+              className="pointer-events-none absolute z-[92] -translate-x-1 -translate-y-1 transition-[left,top] duration-75 ease-linear"
+            >
+              <div
+                className={`h-3.5 w-3.5 rounded-full border-2 border-white shadow-md ${
+                  remoteState.pointer.clicking ? 'scale-125 bg-amber-400' : 'bg-[var(--nos-primary)]'
+                }`}
+              />
+              <span className="mt-1 inline-block whitespace-nowrap rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-medium text-white">
+                {remoteState.pointer.label}
+              </span>
+            </div>
+          )}
       </main>
 
       <AppLauncher

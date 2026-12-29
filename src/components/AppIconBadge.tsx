@@ -30,6 +30,9 @@ const BADGE_BG: Record<AppId, string> = {
   appstore: 'linear-gradient(145deg, #3b82f6 0%, #4338ca 100%)',
   youtube: 'linear-gradient(145deg, #ff2b2b 0%, #b91c1c 100%)',
   gmail: 'linear-gradient(145deg, #3b82f6 0%, #0284c7 100%)',
+  kernellogs: 'linear-gradient(145deg, #10b981 0%, #0f766e 100%)',
+  messenger: 'linear-gradient(145deg, #3b82f6 0%, #2563eb 100%)',
+  remote: 'linear-gradient(145deg, #f59e0b 0%, #d97706 100%)',
 };
 
 const SIZE_CLASSES: Record<NonNullable<AppIconBadgeProps['size']>, { box: string; radius: string; svg: string }> = {
@@ -171,6 +174,24 @@ function renderFilledGlyph(appId: AppId, cls: string) {
       return (
         <svg viewBox="0 0 24 24" fill="currentColor" className={cls}>
           <path d="M4.5 5A2.5 2.5 0 0 0 2 7.5v9A2.5 2.5 0 0 0 4.5 19h15a2.5 2.5 0 0 0 2.5-2.5v-9A2.5 2.5 0 0 0 19.5 5h-15Zm1.1 2h12.8l-6.4 4.8L5.6 7ZM4 8.3l7.4 5.55a1 1 0 0 0 1.2 0L20 8.3v8.2a.5.5 0 0 1-.5.5h-15a.5.5 0 0 1-.5-.5V8.3Z" />
+        </svg>
+      );
+    case 'kernellogs':
+      return (
+        <svg viewBox="0 0 24 24" fill="currentColor" className={cls}>
+          <path d="M6 3.5A2.5 2.5 0 0 0 3.5 6v12A2.5 2.5 0 0 0 6 20.5h12a2.5 2.5 0 0 0 2.5-2.5V6A2.5 2.5 0 0 0 18 3.5H6Zm2 4.25h8a1 1 0 1 1 0 2H8a1 1 0 1 1 0-2Zm0 4h8a1 1 0 1 1 0 2H8a1 1 0 1 1 0-2Zm0 4h5a1 1 0 1 1 0 2H8a1 1 0 1 1 0-2Z" />
+        </svg>
+      );
+    case 'messenger':
+      return (
+        <svg viewBox="0 0 24 24" fill="currentColor" className={cls}>
+          <path d="M12 3C6.75 3 2.5 6.8 2.5 11.5c0 2.55 1.28 4.84 3.3 6.4V21l3.08-1.7c1 .28 2.04.42 3.12.42 5.25 0 9.5-3.8 9.5-8.5S17.25 3 12 3Zm-4 7.5h8a1 1 0 1 1 0 2H8a1 1 0 1 1 0-2Zm0 3.5h5a1 1 0 1 1 0 2H8a1 1 0 1 1 0-2Z" />
+        </svg>
+      );
+    case 'remote':
+      return (
+        <svg viewBox="0 0 24 24" fill="currentColor" className={cls}>
+          <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H13v2h2.5a1 1 0 1 1 0 2h-7a1 1 0 1 1 0-2H11v-2H6.5A2.5 2.5 0 0 1 4 13.5v-8Zm6.25 2.25a.75.75 0 0 0-1.22.58v4.34a.75.75 0 0 0 1.22.58l3.15-2.17a.75.75 0 0 0 0-1.16l-3.15-2.17Z" />
         </svg>
       );
   }

@@ -1,6 +1,15 @@
 import { apiFetch, ApiError } from './api';
 import { isStaticMode } from './staticMode';
+import { eventBus } from '../services/eventBus';
 import type { SnapshotManifest, StorageUsageSummary, TrashEntry, VfsEntry } from '../types/os';
+
+function emitVfsEvent(action: string, summary: string, meta?: Record<string, unknown>, level: 'info' | 'warn' | 'error' = 'info'): void {
+  try {
+    eventBus.emit({ source: 'vfs', level, action, summary, meta });
+  } catch {
+    // never disrupt VFS flow
+  }
+}
 
 const STATIC_VFS_PREFIX = 'nos.static.vfs.';
 
@@ -204,6 +213,7 @@ export async function vfsList(dirPath: string): Promise<VfsEntry[]> {
     const data = await apiFetch<{ entries: VfsEntry[] }>(
       `/api/vfs/list?path=${encodeURIComponent(dirPath)}`
     );
+    emitVfsEvent('vfs.list', `${dirPath} (${data.entries.length} entries)`, { path: dirPath, count: data.entries.length });
     return data.entries;
   }
 
@@ -306,15 +316,19 @@ export async function vfsReadText(filePath: string): Promise<string> {
     if (isStaticMode()) {
       const stored = readStaticVfsText(filePath);
       if (stored === null) throw new ApiError('File not found', 404);
+      emitVfsEvent('vfs.read', `read ${filePath} (${stored.length} B)`, { path: filePath, bytes: stored.length });
       return stored;
     }
     const data = await apiFetch<{ content: string }>(
       `/api/vfs/read?path=${encodeURIComponent(filePath)}&format=text`
     );
+    emitVfsEvent('vfs.read', `read ${filePath} (${data.content.length} B)`, { path: filePath, bytes: data.content.length });
     return data.content;
   }
   const buf = await vfsReadBuffer(filePath);
-  return new TextDecoder().decode(buf);
+  const text = new TextDecoder().decode(buf);
+  emitVfsEvent('vfs.read', `read ${filePath} (${buf.byteLength} B)`, { path: filePath, bytes: buf.byteLength });
+  return text;
 }
 
 export interface VfsJsonReadResult<T> {
@@ -369,6 +383,7 @@ export async function vfsWriteText(filePath: string, content: string): Promise<v
   if (scheme === 'home:/') {
     if (isStaticMode()) {
       writeStaticVfsText(filePath, content);
+      emitVfsEvent('vfs.write', `write ${filePath} (${content.length} B)`, { path: filePath, bytes: content.length });
       emitVfsChanged(filePath);
       return;
     }
@@ -376,6 +391,7 @@ export async function vfsWriteText(filePath: string, content: string): Promise<v
       method: 'POST',
       body: JSON.stringify({ path: filePath, content, encoding: 'utf8' }),
     });
+    emitVfsEvent('vfs.write', `write ${filePath} (${content.length} B)`, { path: filePath, bytes: content.length });
     emitVfsChanged(filePath);
     return;
   }
@@ -422,11 +438,13 @@ export async function vfsMkdir(dirPath: string): Promise<void> {
       method: 'POST',
       body: JSON.stringify({ path: dirPath }),
     });
+    emitVfsEvent('vfs.mkdir', `mkdir ${dirPath}`, { path: dirPath });
     emitVfsChanged(dirPath);
     return;
   }
   const root = scheme === 'opfs:/' ? await getOpfsRoot() : await ensureLocalRoot();
   await walkDirectoryHandle(root, stripScheme(dirPath), true);
+  emitVfsEvent('vfs.mkdir', `mkdir ${dirPath}`, { path: dirPath });
   emitVfsChanged(dirPath);
 }
 
@@ -435,12 +453,14 @@ export async function vfsDelete(targetPath: string): Promise<void> {
   if (scheme === 'home:/') {
     if (isStaticMode()) {
       deleteStaticVfsText(targetPath);
+      emitVfsEvent('vfs.delete', `delete ${targetPath}`, { path: targetPath }, 'warn');
       emitVfsChanged(targetPath);
       return;
     }
     await apiFetch(`/api/vfs/delete?path=${encodeURIComponent(targetPath)}`, {
       method: 'DELETE',
     });
+    emitVfsEvent('vfs.delete', `delete ${targetPath}`, { path: targetPath }, 'warn');
     emitVfsChanged(targetPath);
     return;
   }
@@ -451,6 +471,7 @@ export async function vfsDelete(targetPath: string): Promise<void> {
   const root = scheme === 'opfs:/' ? await getOpfsRoot() : await ensureLocalRoot();
   const dir = await walkDirectoryHandle(root, parentRel, false);
   await dir.removeEntry(name, { recursive: true });
+  emitVfsEvent('vfs.delete', `delete ${targetPath}`, { path: targetPath }, 'warn');
   emitVfsChanged(targetPath);
 }
 
@@ -482,10 +503,12 @@ export async function vfsCopy(fromPath: string, toPath: string): Promise<void> {
       method: 'POST',
       body: JSON.stringify({ from: fromPath, to: toPath }),
     });
+    emitVfsEvent('vfs.copy', `copy ${fromPath} -> ${toPath}`, { from: fromPath, to: toPath });
     emitVfsChanged(toPath);
     return;
   }
   await copyRecursiveAcrossSchemes(fromPath, toPath);
+  emitVfsEvent('vfs.copy', `copy ${fromPath} -> ${toPath}`, { from: fromPath, to: toPath });
   emitVfsChanged(toPath);
 }
 
@@ -495,12 +518,14 @@ export async function vfsRename(fromPath: string, toPath: string): Promise<void>
       method: 'POST',
       body: JSON.stringify({ from: fromPath, to: toPath }),
     });
+    emitVfsEvent('vfs.rename', `rename ${fromPath} -> ${toPath}`, { from: fromPath, to: toPath });
     emitVfsChanged(fromPath);
     emitVfsChanged(toPath);
     return;
   }
   await copyRecursiveAcrossSchemes(fromPath, toPath);
   await vfsDelete(fromPath);
+  emitVfsEvent('vfs.rename', `rename ${fromPath} -> ${toPath}`, { from: fromPath, to: toPath });
   emitVfsChanged(fromPath);
   emitVfsChanged(toPath);
 }
@@ -511,6 +536,7 @@ export async function vfsSearch(baseDir: string, query: string, limit = 60): Pro
     const data = await apiFetch<{ entries: VfsEntry[] }>(
       `/api/vfs/search?path=${encodeURIComponent(baseDir)}&q=${encodeURIComponent(query)}&limit=${limit}`
     );
+    emitVfsEvent('vfs.search', `search "${query}" in ${baseDir} (${data.entries.length} hits)`, { path: baseDir, query, count: data.entries.length });
     return data.entries;
   }
   const needle = query.trim().toLowerCase();
@@ -555,6 +581,7 @@ export async function vfsMoveToTrash(targetPath: string): Promise<TrashEntry> {
     method: 'POST',
     body: JSON.stringify({ path: targetPath }),
   });
+  emitVfsEvent('vfs.trash_move', `trashed ${targetPath}`, { path: targetPath }, 'warn');
   emitVfsChanged(targetPath);
   return data.item;
 }
@@ -564,6 +591,7 @@ export async function vfsRestoreFromTrash(trashId: string): Promise<{ restoredPa
     method: 'POST',
     body: JSON.stringify({ id: trashId }),
   });
+  emitVfsEvent('vfs.trash_restore', `restored ${res.restoredPath}`, { path: res.restoredPath });
   emitVfsChanged(res.restoredPath);
   return res;
 }

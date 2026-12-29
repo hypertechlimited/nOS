@@ -3,8 +3,11 @@ import {
   DEFAULT_AVATAR,
   DEFAULT_LOCALE,
   DEFAULT_SETTINGS,
+  DEFAULT_WEATHER,
   type AppId,
   type ResizeEdge,
+  type SnapPreviewZone,
+  type SnapZone,
   type UserSettings,
   type WindowBounds,
   type WindowLaunchArgs,
@@ -15,6 +18,11 @@ export const WORKSPACE_EDGE_PAD = 6;
 export const WINDOW_TITLEBAR_H = 40;
 export const Z_COMPACT_THRESHOLD = 500;
 const SESSION_SCHEMA_VERSION = 1;
+
+export function clampBackdropBlur(val: unknown): number | undefined {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return undefined;
+  return Math.max(0, Math.min(40, Math.round(val)));
+}
 
 export interface Size {
   width: number;
@@ -33,10 +41,140 @@ export interface SerializedWindow {
   zIndex: number;
   minimized: boolean;
   maximized: boolean;
-  snapped: 'none' | 'left' | 'right';
+  snapped: SnapZone;
   openedAt: number;
   lastFocusedAt: number;
   args?: WindowLaunchArgs;
+}
+
+export const SNAP_EDGE_THRESHOLD = 24;
+export const SNAP_CORNER_BAND = 96;
+export const SNAP_GUTTER = 6;
+
+const VALID_SNAP_ZONES = new Set<SnapZone>([
+  'none',
+  'left',
+  'right',
+  'top-left',
+  'top-right',
+  'bottom-left',
+  'bottom-right',
+]);
+
+export const SNAP_ZONE_LABELS: Record<Exclude<SnapPreviewZone, null>, string> = {
+  maximize: 'Maximize',
+  left: 'Left Half',
+  right: 'Right Half',
+  'top-left': 'Top Left Quarter',
+  'top-right': 'Top Right Quarter',
+  'bottom-left': 'Bottom Left Quarter',
+  'bottom-right': 'Bottom Right Quarter',
+};
+
+/**
+ * Pure hit-test mapping workspace-local pointer coordinates to one of 7 snap
+ * preview zones (halves, top maximize, and four corners/quarters).
+ */
+export function detectSnapZone(
+  pointerX: number,
+  pointerY: number,
+  workspaceW: number,
+  workspaceH: number
+): SnapPreviewZone {
+  if (
+    !Number.isFinite(pointerX) ||
+    !Number.isFinite(pointerY) ||
+    workspaceW < 420 ||
+    workspaceH < 280
+  ) {
+    return null;
+  }
+
+  const x = pointerX;
+  const y = pointerY;
+  const edge = SNAP_EDGE_THRESHOLD;
+  const corner = Math.min(SNAP_CORNER_BAND, Math.floor(Math.min(workspaceW, workspaceH) * 0.25));
+
+  if (x <= edge) {
+    if (y <= corner) return 'top-left';
+    if (y >= workspaceH - corner) return 'bottom-left';
+    return 'left';
+  }
+  if (x >= workspaceW - edge) {
+    if (y <= corner) return 'top-right';
+    if (y >= workspaceH - corner) return 'bottom-right';
+    return 'right';
+  }
+  if (y <= edge) {
+    if (x <= corner) return 'top-left';
+    if (x >= workspaceW - corner) return 'top-right';
+    return 'maximize';
+  }
+  if (y >= workspaceH - edge) {
+    if (x <= corner) return 'bottom-left';
+    if (x >= workspaceW - corner) return 'bottom-right';
+  }
+  return null;
+}
+
+/**
+ * Computes exact pixel bounds for any snap zone matching WindowFrame CSS layout.
+ */
+export function computeSnapBounds(
+  zone: Exclude<SnapPreviewZone, null>,
+  workspaceW: number,
+  workspaceH: number
+): WindowBounds {
+  const safeW = Math.max(260, Math.round(workspaceW));
+  const safeH = Math.max(200, Math.round(workspaceH));
+  if (zone === 'maximize') {
+    return { x: 0, y: 0, width: safeW, height: safeH };
+  }
+
+  const pad = WORKSPACE_EDGE_PAD;
+  const gutter = SNAP_GUTTER;
+  const halfW = Math.floor((safeW - pad * 2 - gutter) / 2);
+  const rightX = pad + halfW + gutter;
+  const rightW = safeW - rightX - pad;
+
+  const halfH = Math.floor((safeH - pad * 2 - gutter) / 2);
+  const bottomY = pad + halfH + gutter;
+  const bottomH = safeH - bottomY - pad;
+  const fullH = safeH - pad * 2;
+
+  switch (zone) {
+    case 'left':
+      return { x: pad, y: pad, width: halfW, height: fullH };
+    case 'right':
+      return { x: rightX, y: pad, width: rightW, height: fullH };
+    case 'top-left':
+      return { x: pad, y: pad, width: halfW, height: halfH };
+    case 'top-right':
+      return { x: rightX, y: pad, width: rightW, height: halfH };
+    case 'bottom-left':
+      return { x: pad, y: bottomY, width: halfW, height: bottomH };
+    case 'bottom-right':
+      return { x: rightX, y: bottomY, width: rightW, height: bottomH };
+  }
+}
+
+/**
+ * Computes a natural floating window origin when dragging out of maximized or
+ * snapped mode so the pointer stays proportionally anchored on the titlebar.
+ */
+export function computeSnapDetachPosition(
+  pointerX: number,
+  pointerY: number,
+  origW: number,
+  origH: number,
+  workspaceW: number,
+  workspaceH: number
+): { x: number; y: number } {
+  const safeWsW = Math.max(260, workspaceW);
+  const ratioX = Math.max(0.15, Math.min(0.85, pointerX / safeWsW));
+  const rawX = pointerX - origW * ratioX;
+  const rawY = pointerY - Math.round(WINDOW_TITLEBAR_H / 2);
+  return clampDraggedPosition(rawX, rawY, origW, origH, workspaceW, workspaceH);
 }
 
 export interface WorkspaceSessionSnapshot {
@@ -216,6 +354,28 @@ export function migrateUserSettings(raw: Partial<UserSettings> | null | undefine
         ? input.locale.worldClocks
         : DEFAULT_LOCALE.worldClocks,
     },
+    weather: {
+      ...DEFAULT_WEATHER,
+      ...(input.weather && typeof input.weather === 'object' ? input.weather : {}),
+      lat:
+        typeof input.weather?.lat === 'number' && Number.isFinite(input.weather.lat)
+          ? input.weather.lat
+          : DEFAULT_WEATHER.lat,
+      lon:
+        typeof input.weather?.lon === 'number' && Number.isFinite(input.weather.lon)
+          ? input.weather.lon
+          : DEFAULT_WEATHER.lon,
+      label:
+        typeof input.weather?.label === 'string' && input.weather.label.trim()
+          ? input.weather.label.trim()
+          : DEFAULT_WEATHER.label,
+      unit: input.weather?.unit === 'f' ? 'f' : 'c',
+      source:
+        input.weather?.source === 'geolocation' || input.weather?.source === 'maps'
+          ? input.weather.source
+          : 'manual',
+    },
+    backdropBlurPx: clampBackdropBlur(input.backdropBlurPx),
     settingsVersion: CURRENT_SETTINGS_VERSION,
   };
 
@@ -318,7 +478,10 @@ export function restoreSession(
       zIndex: typeof item.zIndex === 'number' && Number.isFinite(item.zIndex) ? item.zIndex : 10 + restored.length,
       minimized: Boolean(item.minimized),
       maximized: isMobile ? true : Boolean(item.maximized),
-      snapped: item.snapped === 'left' || item.snapped === 'right' ? item.snapped : 'none',
+      snapped:
+        typeof item.snapped === 'string' && VALID_SNAP_ZONES.has(item.snapped as SnapZone)
+          ? (item.snapped as SnapZone)
+          : 'none',
       openedAt: typeof item.openedAt === 'number' ? item.openedAt : now,
       lastFocusedAt: typeof item.lastFocusedAt === 'number' ? item.lastFocusedAt : now,
       crashCount: 0,

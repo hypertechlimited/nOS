@@ -1,0 +1,40 @@
+{
+  "channels": [
+    {
+      "id": "room:general",
+      "name": "general",
+      "kind": "room",
+      "memberIds": [],
+      "createdAt": 1798555835324
+    },
+    {
+      "id": "room:dev",
+      "name": "dev",
+      "kind": "room",
+      "memberIds": [],
+      "createdAt": 1798555835324
+    },
+    {
+      "id": "room:unit-my8tpgak",
+      "name": "unit-my8tpgak",
+      "kind": "room",
+      "memberIds": [],
+      "createdAt": 1798555835325
+    }
+  ],
+  "messages": {
+    "room:general": [],
+    "room:dev": [],
+    "room:unit-my8tpgak": [
+      {
+        "id": "msg-1798555835325-abcdef",
+        "channelId": "room:unit-my8tpgak",
+        "senderId": "u-test",
+        "senderName": "Test User",
+        "senderUsername": "testuser",
+        "text": "Hello realtime",
+        "createdAt": 1798555835325
+      }
+    ]
+  }
+}

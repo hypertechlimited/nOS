@@ -27,7 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import { clipboardService } from '../../services/clipboardService';
-import type { AppId, GlassMode, UserSettings, WindowLaunchArgs, WindowState } from '../../types/os';
+import type { AppId, GlassMode, SnapZone, UserSettings, WindowLaunchArgs, WindowState } from '../../types/os';
 
 export type MacMenuId = 'file' | 'edit' | 'view' | 'window' | 'help' | null;
 
@@ -55,7 +55,7 @@ interface MacMenuBarProps {
   onNewDesktopFolder: () => void;
   onTileWindows: () => void;
   onResetAllBounds: () => void;
-  onSnapWindow: (id: string, side: 'left' | 'right' | 'none') => void;
+  onSnapWindow: (id: string, side: SnapZone) => void;
   onMinimizeWindow: (id: string) => void;
   onToggleMaximize: (id: string) => void;
   onCloseWindow: (id: string) => void;
@@ -312,6 +312,46 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = ({
           },
         },
         {
+          id: 'snap-top-left',
+          label: 'Quarter Top Left',
+          shortcut: '⌥1',
+          icon: LayoutGrid,
+          disabled: !hasWin,
+          action: () => {
+            if (focusedWindow) onSnapWindow(focusedWindow.id, 'top-left');
+          },
+        },
+        {
+          id: 'snap-top-right',
+          label: 'Quarter Top Right',
+          shortcut: '⌥2',
+          icon: LayoutGrid,
+          disabled: !hasWin,
+          action: () => {
+            if (focusedWindow) onSnapWindow(focusedWindow.id, 'top-right');
+          },
+        },
+        {
+          id: 'snap-bottom-left',
+          label: 'Quarter Bottom Left',
+          shortcut: '⌥3',
+          icon: LayoutGrid,
+          disabled: !hasWin,
+          action: () => {
+            if (focusedWindow) onSnapWindow(focusedWindow.id, 'bottom-left');
+          },
+        },
+        {
+          id: 'snap-bottom-right',
+          label: 'Quarter Bottom Right',
+          shortcut: '⌥4',
+          icon: LayoutGrid,
+          disabled: !hasWin,
+          action: () => {
+            if (focusedWindow) onSnapWindow(focusedWindow.id, 'bottom-right');
+          },
+        },
+        {
           id: 'tile-all',
           label: 'Tile All Visible Windows',
           shortcut: '⌥⇧T',
@@ -342,6 +382,7 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = ({
         {
           id: 'shortcuts',
           label: 'Keyboard Shortcuts',
+          shortcut: '⌘/',
           icon: Keyboard,
           dividerBefore: true,
           action: onOpenShortcuts,

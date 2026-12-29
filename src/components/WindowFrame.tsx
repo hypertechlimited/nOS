@@ -7,6 +7,7 @@ import type {
   LayoutMode,
   PublicUser,
   ResizeEdge,
+  SnapZone,
   ToastItem,
   UserSettings,
   WindowLaunchArgs,
@@ -39,7 +40,7 @@ export interface WindowFrameProps {
   onStartMove: (win: WindowState, clientX: number, clientY: number) => void;
   onStartResize: (win: WindowState, edge: ResizeEdge, clientX: number, clientY: number) => void;
   onOpenApp: (appId: AppId, args?: WindowLaunchArgs, opts?: { forceNewWindow?: boolean }) => void;
-  onSnap: (id: string, side: 'left' | 'right' | 'none') => void;
+  onSnap: (id: string, side: SnapZone) => void;
   onMinimize: (id: string) => void;
   onToggleMaximize: (id: string) => void;
   onClose: (id: string) => void;
@@ -108,18 +109,50 @@ export const WindowFrame = React.memo<WindowFrameProps>(
       };
     } else if (win.snapped === 'left') {
       frameStyle = {
-        top: 4,
+        top: 6,
         left: 6,
         width: 'calc(50% - 9px)',
-        bottom: 4,
+        bottom: 6,
         zIndex: win.zIndex,
       };
     } else if (win.snapped === 'right') {
       frameStyle = {
-        top: 4,
+        top: 6,
         left: 'calc(50% + 3px)',
         width: 'calc(50% - 9px)',
-        bottom: 4,
+        bottom: 6,
+        zIndex: win.zIndex,
+      };
+    } else if (win.snapped === 'top-left') {
+      frameStyle = {
+        top: 6,
+        left: 6,
+        width: 'calc(50% - 9px)',
+        height: 'calc(50% - 9px)',
+        zIndex: win.zIndex,
+      };
+    } else if (win.snapped === 'top-right') {
+      frameStyle = {
+        top: 6,
+        left: 'calc(50% + 3px)',
+        width: 'calc(50% - 9px)',
+        height: 'calc(50% - 9px)',
+        zIndex: win.zIndex,
+      };
+    } else if (win.snapped === 'bottom-left') {
+      frameStyle = {
+        top: 'calc(50% + 3px)',
+        left: 6,
+        width: 'calc(50% - 9px)',
+        height: 'calc(50% - 9px)',
+        zIndex: win.zIndex,
+      };
+    } else if (win.snapped === 'bottom-right') {
+      frameStyle = {
+        top: 'calc(50% + 3px)',
+        left: 'calc(50% + 3px)',
+        width: 'calc(50% - 9px)',
+        height: 'calc(50% - 9px)',
         zIndex: win.zIndex,
       };
     } else {
@@ -153,7 +186,7 @@ export const WindowFrame = React.memo<WindowFrameProps>(
             if (!isMobile) onToggleMaximize(win.id);
           }}
           onPointerDown={(e) => {
-            if (isMobile || win.maximized) return;
+            if (isMobile) return;
             if ((e.target as HTMLElement).closest('button')) return;
             onFocus(win.id);
             onStartMove(win, e.clientX, e.clientY);

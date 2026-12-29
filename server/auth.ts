@@ -279,3 +279,38 @@ export function requireAdmin(req: AuthenticatedRequest, res: Response, next: Nex
 export function getUserSessionCount(userId: string): number {
   return loadSessions().filter((s) => s.userId === userId).length;
 }
+
+export interface PublicSessionInfo {
+  id: string;
+  createdAt: number;
+  expiresAt: number;
+  userAgent: string;
+  isCurrent: boolean;
+}
+
+export function listUserSessions(userId: string, currentTokenHash?: string): PublicSessionInfo[] {
+  return loadSessions()
+    .filter((s) => s.userId === userId)
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .map((s) => ({
+      id: s.tokenHash.slice(0, 12),
+      createdAt: s.createdAt,
+      expiresAt: s.expiresAt,
+      userAgent: s.userAgent || 'Browser session',
+      isCurrent: Boolean(currentTokenHash && s.tokenHash === currentTokenHash),
+    }));
+}
+
+export function revokeSessionById(userId: string, sessionId: string): string | null {
+  const sessions = loadSessions();
+  const target = sessions.find((s) => s.userId === userId && s.tokenHash.startsWith(sessionId));
+  if (!target) return null;
+  saveSessions(sessions.filter((s) => s.tokenHash !== target.tokenHash));
+  return target.tokenHash;
+}
+
+export function getUserSessionTokenHashes(userId: string, exceptTokenHash?: string): string[] {
+  return loadSessions()
+    .filter((s) => s.userId === userId && (!exceptTokenHash || s.tokenHash !== exceptTokenHash))
+    .map((s) => s.tokenHash);
+}

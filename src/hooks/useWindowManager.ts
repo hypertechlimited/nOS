@@ -9,6 +9,8 @@ import {
   clearSessionSnapshot,
   compactZOrder,
   computeResizedBounds,
+  computeSnapDetachPosition,
+  detectSnapZone,
   loadSessionSnapshot,
   restoreSession,
   saveSessionSnapshot,
@@ -18,6 +20,8 @@ import type {
   AppId,
   LayoutMode,
   ResizeEdge,
+  SnapPreviewZone,
+  SnapZone,
   UserSettings,
   WindowHealthEntry,
   WindowLaunchArgs,
@@ -82,12 +86,15 @@ export function useWindowManager({
   const [healthMap, setHealthMap] = useState<Record<string, WindowHealthEntry>>({});
   const [longTaskStats, setLongTaskStats] = useState<{ count: number; lastMs: number }>({ count: 0, lastMs: 0 });
   const [swState, setSwState] = useState<SwUpdateState>({ updateReady: false, version: null });
+  const [snapPreviewZone, setSnapPreviewZone] = useState<SnapPreviewZone>(null);
 
   const zCounter = useRef(Math.max(10, initialSession.maxZ));
   const windowsRef = useRef<WindowState[]>(windows);
   const focusedIdRef = useRef<string | null>(focusedId);
   const workspaceSizeRef = useRef(workspaceSize);
+  const layoutModeRef = useRef<LayoutMode>(layoutMode);
   const prevLayoutRef = useRef<LayoutMode>(layoutMode);
+  const snapPreviewRef = useRef<SnapPreviewZone>(null);
   const dragRafRef = useRef(0);
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const dragRef = useRef<{
@@ -100,6 +107,7 @@ export function useWindowManager({
     origY: number;
     origW: number;
     origH: number;
+    detachPending?: boolean;
   } | null>(null);
 
   useEffect(() => {
@@ -114,6 +122,10 @@ export function useWindowManager({
   useEffect(() => {
     workspaceSizeRef.current = workspaceSize;
   }, [workspaceSize]);
+
+  useEffect(() => {
+    layoutModeRef.current = layoutMode;
+  }, [layoutMode]);
 
   const playSound = useCallback(
     (kind: SoundKind) => {
@@ -460,7 +472,7 @@ export function useWindowManager({
   );
 
   const snapWindow = useCallback(
-    (id: string, side: 'left' | 'right' | 'none') => {
+    (id: string, side: SnapZone) => {
       playSound('click');
       const { list, z } = allocateZ(windowsRef.current);
       const now = Date.now();
@@ -646,6 +658,7 @@ export function useWindowManager({
   }, []);
 
   const handleStartMove = useCallback((win: WindowState, clientX: number, clientY: number) => {
+    const isSnappedOrMax = win.maximized || win.snapped !== 'none';
     dragRef.current = {
       winId: win.id,
       mode: 'move',
@@ -653,8 +666,9 @@ export function useWindowManager({
       startY: clientY,
       origX: win.x,
       origY: win.y,
-      origW: win.width,
-      origH: win.height,
+      origW: win.restoreBounds?.width ?? win.width,
+      origH: win.restoreBounds?.height ?? win.height,
+      detachPending: isSnappedOrMax,
     };
   }, []);
 
@@ -675,8 +689,15 @@ export function useWindowManager({
     []
   );
 
-  // rAF-throttled drag & 8-edge resize handler
+  // rAF-throttled drag, edge-snap preview & 8-edge resize handler
   useEffect(() => {
+    const updateSnapPreview = (zone: SnapPreviewZone) => {
+      if (snapPreviewRef.current !== zone) {
+        snapPreviewRef.current = zone;
+        setSnapPreviewZone(zone);
+      }
+    };
+
     const flushDrag = () => {
       dragRafRef.current = 0;
       const drag = dragRef.current;
@@ -686,13 +707,63 @@ export function useWindowManager({
       const dy = pt.y - drag.startY;
       const { width: wsW, height: wsH } = workspaceSizeRef.current;
 
+      if (drag.mode === 'move') {
+        if (drag.detachPending) {
+          if (Math.hypot(dx, dy) < 6) {
+            return;
+          }
+          const wsEl = workspaceRef.current;
+          const wsRect = wsEl?.getBoundingClientRect();
+          const localX = wsRect ? pt.x - wsRect.left : pt.x;
+          const localY = wsRect ? pt.y - wsRect.top : pt.y;
+          const detached = computeSnapDetachPosition(localX, localY, drag.origW, drag.origH, wsW, wsH);
+          drag.detachPending = false;
+          drag.startX = pt.x;
+          drag.startY = pt.y;
+          drag.origX = detached.x;
+          drag.origY = detached.y;
+          setWindows((prev) =>
+            prev.map((w) => {
+              if (w.id !== drag.winId) return w;
+              return {
+                ...w,
+                x: detached.x,
+                y: detached.y,
+                width: drag.origW,
+                height: drag.origH,
+                maximized: false,
+                snapped: 'none',
+              };
+            })
+          );
+        } else {
+          setWindows((prev) =>
+            prev.map((w) => {
+              if (w.id !== drag.winId) return w;
+              const pos = clampDraggedPosition(drag.origX + dx, drag.origY + dy, w.width, w.height, wsW, wsH);
+              return { ...w, x: pos.x, y: pos.y, snapped: 'none' };
+            })
+          );
+        }
+
+        if (layoutModeRef.current !== 'mobile') {
+          const wsEl = workspaceRef.current;
+          const wsRect = wsEl?.getBoundingClientRect();
+          if (wsRect) {
+            const localX = pt.x - wsRect.left;
+            const localY = pt.y - wsRect.top;
+            const zone = detectSnapZone(localX, localY, wsW, wsH);
+            updateSnapPreview(zone);
+          }
+        } else {
+          updateSnapPreview(null);
+        }
+        return;
+      }
+
       setWindows((prev) =>
         prev.map((w) => {
           if (w.id !== drag.winId) return w;
-          if (drag.mode === 'move') {
-            const pos = clampDraggedPosition(drag.origX + dx, drag.origY + dy, w.width, w.height, wsW, wsH);
-            return { ...w, x: pos.x, y: pos.y, snapped: 'none' };
-          }
           const registryMin = APP_MAP[w.appId].minSize;
           const next = computeResizedBounds(
             { x: drag.origX, y: drag.origY, width: drag.origW, height: drag.origH },
@@ -715,17 +786,36 @@ export function useWindowManager({
         dragRafRef.current = requestAnimationFrame(flushDrag);
       }
     };
-    const onUp = () => {
+
+    const finishDrag = (commitSnap: boolean) => {
       if (dragRafRef.current) {
         cancelAnimationFrame(dragRafRef.current);
         flushDrag();
       }
+      const activeDrag = dragRef.current;
+      const zone = snapPreviewRef.current;
       dragRef.current = null;
       lastPointerRef.current = null;
+      updateSnapPreview(null);
+
+      if (commitSnap && activeDrag && activeDrag.mode === 'move' && zone && layoutModeRef.current !== 'mobile') {
+        if (zone === 'maximize') {
+          const target = windowsRef.current.find((w) => w.id === activeDrag.winId);
+          if (target && !target.maximized) {
+            toggleMaximize(activeDrag.winId);
+          }
+        } else {
+          snapWindow(activeDrag.winId, zone);
+        }
+      }
     };
+
+    const onUp = () => finishDrag(true);
+    const onCancel = () => finishDrag(false);
+
     window.addEventListener('pointermove', onMove, { passive: true });
     window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('pointercancel', onCancel);
     return () => {
       if (dragRafRef.current) {
         cancelAnimationFrame(dragRafRef.current);
@@ -733,9 +823,9 @@ export function useWindowManager({
       }
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('pointercancel', onCancel);
     };
-  }, []);
+  }, [snapWindow, toggleMaximize, workspaceRef]);
 
   const windowManagerBridge: WindowManagerBridge = useMemo(
     () => ({
@@ -782,6 +872,7 @@ export function useWindowManager({
     workspaceSize,
     layoutMode,
     swState,
+    snapPreviewZone,
     windowManagerBridge,
     openApp,
     focusWindow,

@@ -1,17 +1,21 @@
 import express from 'express';
+import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
   attachSession,
   createUserRecord,
   getUserSessionCount,
+  getUserSessionTokenHashes,
   issueSession,
+  listUserSessions,
   loadAuthConfig,
   loadUsers,
   requireAdmin,
   requireAuth,
   revokeAllUserSessions,
   revokeSession,
+  revokeSessionById,
   saveAuthConfig,
   saveUsers,
   toPublicUser,
@@ -21,12 +25,28 @@ import {
   type AuthenticatedRequest,
 } from './server/auth.ts';
 import {
+  appendAuditEvent,
+  getRecentAuditEvents,
+  type AuditCategory,
+} from './server/audit.ts';
+import {
+  attachRealtimeHub,
+  disconnectSessionsByTokenHashes,
+} from './server/realtime.ts';
+import {
   createRateLimiter,
   csrfOriginGuard,
   ENABLE_COI,
   securityHeaders,
 } from './server/security.ts';
 import { getServerMetrics, startMetricsSampler } from './server/metrics.ts';
+import {
+  fetchWeatherForecast,
+  normalizeWeatherUnit,
+  sanitizeGeocodeQuery,
+  searchWeatherLocations,
+  validateCoordinates,
+} from './server/weather.ts';
 import {
   copyUserEntry,
   createSnapshot,
@@ -97,6 +117,40 @@ async function bootstrap() {
     res.json(getServerMetrics());
   });
 
+  // ── Weather Proxy Routes (Open-Meteo, authenticated & validated) ────────
+  app.get('/api/weather', requireAuth, async (req, res) => {
+    const coords = validateCoordinates(req.query.lat, req.query.lon);
+    if (!coords) {
+      res.status(400).json({ error: 'Invalid latitude or longitude coordinates.' });
+      return;
+    }
+    const unit = normalizeWeatherUnit(req.query.unit);
+    try {
+      const forecast = await fetchWeatherForecast(coords.lat, coords.lon, unit);
+      res.json(forecast);
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Weather service temporarily unavailable.',
+      });
+    }
+  });
+
+  app.get('/api/weather/geocode', requireAuth, async (req, res) => {
+    const query = sanitizeGeocodeQuery(req.query.q);
+    if (!query) {
+      res.status(400).json({ error: 'Enter at least 2 characters to search for a city.' });
+      return;
+    }
+    try {
+      const results = await searchWeatherLocations(query);
+      res.json({ results });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Location search temporarily unavailable.',
+      });
+    }
+  });
+
   // ── Auth Routes ─────────────────────────────────────────────────────────
   app.get('/api/auth/status', (req: AuthenticatedRequest, res) => {
     const users = loadUsers();
@@ -124,6 +178,14 @@ async function bootstrap() {
       });
       ensureUserWorkspace(user.username);
       issueSession(req, res, user.id, req.sessionTokenHash);
+      appendAuditEvent({
+        actorUserId: user.id,
+        actorUsername: user.username,
+        category: 'auth',
+        action: 'auth.setup',
+        detail: 'Initialized administrator account',
+        ip: req.ip,
+      });
       res.status(201).json({ user });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Setup failed.' });
@@ -137,6 +199,14 @@ async function bootstrap() {
       const users = loadUsers();
       const found = users.find((u) => u.username === username);
       if (!found || !(await verifyPassword(password, found.passwordHash))) {
+        appendAuditEvent({
+          actorUsername: username || 'unknown',
+          category: 'auth',
+          level: 'warn',
+          action: 'auth.login_failed',
+          detail: 'Invalid credentials submitted',
+          ip: req.ip,
+        });
         res.status(401).json({ error: 'Invalid username or password.' });
         return;
       }
@@ -144,6 +214,14 @@ async function bootstrap() {
       saveUsers(users);
       ensureUserWorkspace(found.username);
       issueSession(req, res, found.id, req.sessionTokenHash);
+      appendAuditEvent({
+        actorUserId: found.id,
+        actorUsername: found.username,
+        category: 'auth',
+        action: 'auth.login',
+        detail: 'Signed in',
+        ip: req.ip,
+      });
       res.json({ user: toPublicUser(found) });
     } catch {
       res.status(500).json({ error: 'Unable to sign in.' });
@@ -171,6 +249,14 @@ async function bootstrap() {
       });
       ensureUserWorkspace(user.username);
       issueSession(req, res, user.id, req.sessionTokenHash);
+      appendAuditEvent({
+        actorUserId: user.id,
+        actorUsername: user.username,
+        category: 'auth',
+        action: 'auth.register',
+        detail: 'Registered new user account',
+        ip: req.ip,
+      });
       res.status(201).json({ user });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Registration failed.' });
@@ -178,7 +264,21 @@ async function bootstrap() {
   });
 
   app.post('/api/auth/logout', (req: AuthenticatedRequest, res) => {
+    const actor = req.user;
+    if (req.sessionTokenHash) {
+      disconnectSessionsByTokenHashes([req.sessionTokenHash], 'Signed out');
+    }
     revokeSession(req.sessionTokenHash, req, res);
+    if (actor) {
+      appendAuditEvent({
+        actorUserId: actor.id,
+        actorUsername: actor.username,
+        category: 'auth',
+        action: 'auth.logout',
+        detail: 'Signed out',
+        ip: req.ip,
+      });
+    }
     res.json({ ok: true });
   });
 
@@ -199,12 +299,74 @@ async function bootstrap() {
       }
       target.passwordHash = await hashPassword(newPassword);
       saveUsers(users);
+      const oldHashes = getUserSessionTokenHashes(target.id);
       revokeAllUserSessions(target.id);
+      disconnectSessionsByTokenHashes(oldHashes, 'Password changed');
       issueSession(req, res, target.id);
+      appendAuditEvent({
+        actorUserId: target.id,
+        actorUsername: target.username,
+        category: 'auth',
+        action: 'auth.password_changed',
+        detail: 'Updated password and revoked previous sessions',
+        ip: req.ip,
+      });
       res.json({ ok: true });
     } catch {
       res.status(500).json({ error: 'Password update failed.' });
     }
+  });
+
+  // ── Session Management Routes ───────────────────────────────────────────
+  app.get('/api/sessions', requireAuth, (req: AuthenticatedRequest, res) => {
+    res.json({ sessions: listUserSessions(req.user!.id, req.sessionTokenHash) });
+  });
+
+  app.post('/api/sessions/revoke-others', requireAuth, (req: AuthenticatedRequest, res) => {
+    const otherHashes = getUserSessionTokenHashes(req.user!.id, req.sessionTokenHash);
+    revokeAllUserSessions(req.user!.id, req.sessionTokenHash);
+    disconnectSessionsByTokenHashes(otherHashes, 'Revoked from account settings');
+    appendAuditEvent({
+      actorUserId: req.user!.id,
+      actorUsername: req.user!.username,
+      category: 'session',
+      action: 'session.revoked_others',
+      detail: `Revoked ${otherHashes.length} other session(s)`,
+      ip: req.ip,
+    });
+    res.json({ ok: true, revoked: otherHashes.length });
+  });
+
+  app.delete('/api/sessions/:id', requireAuth, (req: AuthenticatedRequest, res) => {
+    const sessionId = String(req.params.id || '').trim();
+    if (!/^[a-f0-9]{12}$/i.test(sessionId)) {
+      res.status(400).json({ error: 'Invalid session identifier.' });
+      return;
+    }
+    const revokedHash = revokeSessionById(req.user!.id, sessionId);
+    if (!revokedHash) {
+      res.status(404).json({ error: 'Session not found.' });
+      return;
+    }
+    disconnectSessionsByTokenHashes([revokedHash], 'Session revoked');
+    appendAuditEvent({
+      actorUserId: req.user!.id,
+      actorUsername: req.user!.username,
+      category: 'session',
+      action: 'session.revoked',
+      detail: `Revoked session ${sessionId}`,
+      ip: req.ip,
+    });
+    res.json({ ok: true, isCurrent: Boolean(req.sessionTokenHash && revokedHash === req.sessionTokenHash) });
+  });
+
+  // ── Persistent Audit Log (Admin only) ───────────────────────────────────
+  const VALID_AUDIT_CATEGORIES = new Set<string>(['auth', 'session', 'ws', 'vfs', 'remote', 'admin', 'chat', 'all']);
+  app.get('/api/audit', requireAdmin, (req, res) => {
+    const rawCat = String(req.query.category || 'all');
+    const category = VALID_AUDIT_CATEGORIES.has(rawCat) ? (rawCat as AuditCategory | 'all') : 'all';
+    const limit = Number(req.query.limit || 120);
+    res.json({ events: getRecentAuditEvents({ limit, category }) });
   });
 
   // ── Admin User Management ───────────────────────────────────────────────
@@ -214,7 +376,7 @@ async function bootstrap() {
     res.json({ users, allowRegistration: cfg.allowRegistration });
   });
 
-  app.post('/api/admin/users', requireAdmin, async (req, res) => {
+  app.post('/api/admin/users', requireAdmin, async (req: AuthenticatedRequest, res) => {
     try {
       const { username, password, displayName, role } = req.body || {};
       const user = await createUserRecord({
@@ -224,6 +386,14 @@ async function bootstrap() {
         role: role === 'admin' ? 'admin' : 'user',
       });
       ensureUserWorkspace(user.username);
+      appendAuditEvent({
+        actorUserId: req.user!.id,
+        actorUsername: req.user!.username,
+        category: 'admin',
+        action: 'admin.user_created',
+        detail: `Created user @${user.username} (${user.role})`,
+        ip: req.ip,
+      });
       res.status(201).json({ user });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to create user.' });
@@ -237,19 +407,38 @@ async function bootstrap() {
       return;
     }
     const users = loadUsers();
+    const removed = users.find((u) => u.id === targetId);
     const nextUsers = users.filter((u) => u.id !== targetId);
     if (nextUsers.length === users.length) {
       res.status(404).json({ error: 'User not found.' });
       return;
     }
     saveUsers(nextUsers);
+    const oldHashes = getUserSessionTokenHashes(targetId);
     revokeAllUserSessions(targetId);
+    disconnectSessionsByTokenHashes(oldHashes, 'Account deleted');
+    appendAuditEvent({
+      actorUserId: req.user!.id,
+      actorUsername: req.user!.username,
+      category: 'admin',
+      action: 'admin.user_deleted',
+      detail: `Deleted user @${removed?.username || targetId}`,
+      ip: req.ip,
+    });
     res.json({ ok: true });
   });
 
-  app.post('/api/admin/config', requireAdmin, (req, res) => {
+  app.post('/api/admin/config', requireAdmin, (req: AuthenticatedRequest, res) => {
     const allowRegistration = Boolean(req.body?.allowRegistration);
     saveAuthConfig({ allowRegistration });
+    appendAuditEvent({
+      actorUserId: req.user!.id,
+      actorUsername: req.user!.username,
+      category: 'admin',
+      action: 'admin.config_updated',
+      detail: `Set allowRegistration=${String(allowRegistration)}`,
+      ip: req.ip,
+    });
     res.json({ allowRegistration });
   });
 
@@ -338,7 +527,17 @@ async function bootstrap() {
 
   app.delete('/api/vfs/delete', requireAuth, (req: AuthenticatedRequest, res) => {
     try {
-      deleteUserEntry(req.user!.username, String(req.query.path || ''));
+      const targetPath = String(req.query.path || '');
+      deleteUserEntry(req.user!.username, targetPath);
+      appendAuditEvent({
+        actorUserId: req.user!.id,
+        actorUsername: req.user!.username,
+        category: 'vfs',
+        level: 'warn',
+        action: 'vfs.delete',
+        detail: `Deleted ${targetPath}`,
+        ip: req.ip,
+      });
       res.json({ ok: true });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Delete failed.' });
@@ -397,7 +596,16 @@ async function bootstrap() {
 
   app.post('/api/vfs/trash/move', requireAuth, (req: AuthenticatedRequest, res) => {
     try {
-      const item = moveToTrash(req.user!.username, String(req.body?.path || ''));
+      const targetPath = String(req.body?.path || '');
+      const item = moveToTrash(req.user!.username, targetPath);
+      appendAuditEvent({
+        actorUserId: req.user!.id,
+        actorUsername: req.user!.username,
+        category: 'vfs',
+        action: 'vfs.trash_move',
+        detail: `Moved ${targetPath} to Trash`,
+        ip: req.ip,
+      });
       res.json({ item });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Move to Trash failed.' });
@@ -468,7 +676,7 @@ async function bootstrap() {
   if (!IS_PROD) {
     const { createServer } = await import('vite');
     const vite = await createServer({
-      server: { middlewareMode: true, hmr: false },
+      server: { middlewareMode: true, hmr: false, allowedHosts: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -495,7 +703,10 @@ async function bootstrap() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = http.createServer(app);
+  attachRealtimeHub(httpServer);
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`nOS 2.0 server listening on http://0.0.0.0:${PORT} (prod=${IS_PROD}, coi=${ENABLE_COI})`);
   });
 }

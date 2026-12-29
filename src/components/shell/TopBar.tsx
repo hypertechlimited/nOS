@@ -19,6 +19,7 @@ import {
   type AppId,
   type OsNotificationItem,
   type PublicUser,
+  type SnapZone,
   type SystemInfo,
   type UserSettings,
   type WindowLaunchArgs,
@@ -30,6 +31,7 @@ import { BatteryWidget } from '../BatteryWidget';
 import { ClockPanel } from './ClockPanel';
 import { ControlCenter } from './ControlCenter';
 import { MacMenuBar, type MacMenuId } from './MacMenuBar';
+import { WeatherWidget } from './WeatherWidget';
 
 interface TopBarProps {
   user: PublicUser;
@@ -42,16 +44,19 @@ interface TopBarProps {
   notifications: OsNotificationItem[];
   totalUnread: number;
   installPrompt: any;
+  isStandalone?: boolean;
   notifOpen: boolean;
   userMenuOpen: boolean;
   clockOpen: boolean;
   controlOpen: boolean;
+  weatherOpen: boolean;
   activeMenu: MacMenuId;
   onSelectMenu: (menu: MacMenuId) => void;
   onToggleControl: () => void;
   onToggleNotif: () => void;
   onToggleUserMenu: () => void;
   onToggleClock: () => void;
+  onToggleWeather: () => void;
   onOpenPalette: () => void;
   onOpenClipboard: () => void;
   onOpenShortcuts: () => void;
@@ -60,7 +65,7 @@ interface TopBarProps {
   onNewDesktopFolder: () => void;
   onTileWindows: () => void;
   onResetAllBounds: () => void;
-  onSnapWindow: (id: string, side: 'left' | 'right' | 'none') => void;
+  onSnapWindow: (id: string, side: SnapZone) => void;
   onMinimizeWindow: (id: string) => void;
   onToggleMaximize: (id: string) => void;
   onCloseWindow: (id: string) => void;
@@ -83,16 +88,19 @@ export const TopBar: React.FC<TopBarProps> = ({
   notifications,
   totalUnread,
   installPrompt,
+  isStandalone = false,
   notifOpen,
   userMenuOpen,
   clockOpen,
   controlOpen,
+  weatherOpen,
   activeMenu,
   onSelectMenu,
   onToggleControl,
   onToggleNotif,
   onToggleUserMenu,
   onToggleClock,
+  onToggleWeather,
   onOpenPalette,
   onOpenClipboard,
   onOpenShortcuts,
@@ -218,6 +226,27 @@ export const TopBar: React.FC<TopBarProps> = ({
           <kbd className="hidden sm:inline font-mono-tabular opacity-70">⌘K</kbd>
         </button>
 
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenShortcuts();
+          }}
+          className="hidden h-7 w-7 items-center justify-center rounded-lg text-[var(--nos-muted)] transition-[transform,background-color,color] duration-150 hover:bg-white/10 hover:text-[var(--nos-text)] active:scale-95 sm:flex"
+          title="Keyboard Shortcuts (Ctrl/Cmd + / or ?)"
+          aria-label="Keyboard Shortcuts"
+        >
+          <Keyboard className="h-3.5 w-3.5" />
+        </button>
+
+        <WeatherWidget
+          open={weatherOpen}
+          onToggle={onToggleWeather}
+          weatherSettings={settings.weather}
+          onUpdateSettings={onUpdateSettings}
+          onNotify={onNotify}
+        />
+
         {/* Grouped Quick Settings Control Center */}
         <div className="relative" onClick={(e) => e.stopPropagation()}>
           <button
@@ -240,6 +269,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             online={online}
             settings={settings}
             installPrompt={installPrompt}
+            isStandalone={isStandalone}
             onUpdateSettings={onUpdateSettings}
             onOpenClipboard={onOpenClipboard}
             onOpenShortcuts={onOpenShortcuts}
@@ -247,6 +277,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             onTileWindows={onTileWindows}
             onResetAllBounds={onResetAllBounds}
             onOpenApp={onOpenApp}
+            onNotify={onNotify}
             onClose={onToggleControl}
           />
         </div>
@@ -276,7 +307,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             )}
           </button>
           {notifOpen && (
-            <div className="nos-glass-strong nos-panel-enter absolute right-0 top-9 z-[75] flex max-h-[calc(100vh-56px)] w-80 max-w-[92vw] flex-col overflow-hidden rounded-2xl p-3 text-xs shadow-2xl">
+            <div className="nos-glass-strong nos-panel-enter fixed inset-x-3 top-[calc(var(--nos-topbar-h)+env(safe-area-inset-top,0px)+8px)] z-[75] mx-auto flex max-h-[calc(100vh-76px)] w-auto max-w-[340px] flex-col overflow-hidden rounded-2xl p-3 text-xs shadow-2xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-9 sm:mx-0 sm:w-80 sm:max-w-[92vw]">
               <div className="flex shrink-0 items-center justify-between border-b border-[var(--nos-border)] pb-2">
                 <span className="font-semibold text-[var(--nos-text)]">
                   Notifications {totalUnread > 0 ? `(${totalUnread})` : ''}
@@ -388,7 +419,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <AvatarBadge displayName={user.displayName} avatar={settings.avatar} size="xs" />
           </button>
           {userMenuOpen && (
-            <div className="nos-glass-strong nos-panel-enter absolute right-0 top-9 z-[76] max-h-[calc(100vh-56px)] w-56 overflow-y-auto overscroll-contain rounded-2xl p-2 shadow-2xl">
+            <div className="nos-glass-strong nos-panel-enter fixed inset-x-3 top-[calc(var(--nos-topbar-h)+env(safe-area-inset-top,0px)+8px)] z-[76] mx-auto max-h-[calc(100vh-76px)] w-auto max-w-[280px] overflow-y-auto overscroll-contain rounded-2xl p-2 shadow-2xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-9 sm:mx-0 sm:w-56">
               <div className="flex items-center gap-2.5 border-b border-[var(--nos-border)] px-2.5 py-2">
                 <AvatarBadge displayName={user.displayName} avatar={settings.avatar} size="sm" />
                 <div className="min-w-0 flex-1">
@@ -437,14 +468,16 @@ export const TopBar: React.FC<TopBarProps> = ({
                   <span>Keyboard Shortcuts</span>
                   <Keyboard className="h-3.5 w-3.5 opacity-70" />
                 </button>
-                <button
-                  type="button"
-                  onClick={onTriggerInstall}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 hover:bg-white/10"
-                >
-                  <span>Install nOS App</span>
-                  <Download className="h-3.5 w-3.5 opacity-70" />
-                </button>
+                {!isStandalone && (
+                  <button
+                    type="button"
+                    onClick={onTriggerInstall}
+                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 hover:bg-white/10"
+                  >
+                    <span>Install nOS App</span>
+                    <Download className="h-3.5 w-3.5 opacity-70" />
+                  </button>
+                )}
                 <div className="flex items-center justify-between px-2.5 py-1.5 text-[11px] text-[var(--nos-muted)]">
                   <span>Runtime</span>
                   <span className="font-mono-tabular">{systemInfo?.nodeVersion || 'Standard'}</span>

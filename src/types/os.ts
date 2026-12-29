@@ -26,7 +26,10 @@ export type AppId =
   | 'maps'
   | 'appstore'
   | 'youtube'
-  | 'gmail';
+  | 'gmail'
+  | 'kernellogs'
+  | 'messenger'
+  | 'remote';
 
 export type AvatarPresetId = 'orbit' | 'prism' | 'aurora' | 'lotus' | 'bot' | 'wave';
 
@@ -44,6 +47,25 @@ export interface UserLocaleSettings {
 }
 
 export type ResizeEdge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
+
+export type SnapZone =
+  | 'none'
+  | 'left'
+  | 'right'
+  | 'top-left'
+  | 'top-right'
+  | 'bottom-left'
+  | 'bottom-right';
+
+export type SnapPreviewZone = Exclude<SnapZone, 'none'> | 'maximize' | null;
+
+export interface WeatherSettings {
+  lat: number;
+  lon: number;
+  label: string;
+  unit: 'c' | 'f';
+  source: 'geolocation' | 'manual' | 'maps';
+}
 
 export interface WindowBounds {
   x: number;
@@ -125,7 +147,17 @@ export interface UserSettings {
   physicsPreset?: SpringPresetId;
   avatar?: UserAvatar;
   locale?: UserLocaleSettings;
+  weather?: WeatherSettings;
+  backdropBlurPx?: number;
 }
+
+export const DEFAULT_WEATHER: WeatherSettings = {
+  lat: 27.7172,
+  lon: 85.324,
+  label: 'Kathmandu',
+  unit: 'c',
+  source: 'manual',
+};
 
 export const DEFAULT_LOCALE: UserLocaleSettings = {
   region: 'local',
@@ -168,6 +200,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   physicsPreset: 'expressive',
   avatar: DEFAULT_AVATAR,
   locale: DEFAULT_LOCALE,
+  weather: DEFAULT_WEATHER,
 };
 
 export interface RecentFileEntry {
@@ -296,7 +329,7 @@ export interface WindowState {
   zIndex: number;
   minimized: boolean;
   maximized: boolean;
-  snapped: 'none' | 'left' | 'right';
+  snapped: SnapZone;
   openedAt: number;
   lastFocusedAt: number;
   crashCount: number;
@@ -441,4 +474,86 @@ export interface WorkflowRunLog {
   startedAt: number;
   durationMs: number;
 }
+
+export type KernelEventSource = 'kernel' | 'vfs' | 'ws' | 'audit';
+export type KernelEventLevel = 'info' | 'warn' | 'error';
+
+export interface KernelEventEntry {
+  id: string;
+  ts: number;
+  source: KernelEventSource;
+  level: KernelEventLevel;
+  action: string;
+  summary: string;
+  meta?: Record<string, unknown>;
+}
+
+export interface PublicSessionDescriptor {
+  id: string;
+  createdAt: number;
+  expiresAt: number;
+  userAgent: string;
+  isCurrent: boolean;
+}
+
+export interface AuditLogItem {
+  id: string;
+  ts: number;
+  actorUserId: string;
+  actorUsername: string;
+  category: 'auth' | 'session' | 'ws' | 'vfs' | 'remote' | 'admin' | 'chat';
+  level: KernelEventLevel;
+  action: string;
+  detail: string;
+  ipHint?: string;
+}
+
+export interface CommChannelItem {
+  id: string;
+  name: string;
+  kind: 'room' | 'dm';
+  memberIds: string[];
+  createdAt: number;
+}
+
+export interface CommMessageItem {
+  id: string;
+  channelId: string;
+  senderId: string;
+  senderName: string;
+  senderUsername: string;
+  text: string;
+  createdAt: number;
+}
+
+export interface DirectoryUser {
+  id: string;
+  username: string;
+  displayName: string;
+  role: 'admin' | 'user';
+}
+
+export interface PresenceUser {
+  userId: string;
+  username: string;
+  displayName: string;
+  role: string;
+  connections: number;
+}
+
+export interface RemoteWindowSnapshot {
+  id: string;
+  appId: string;
+  title: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  zIndex: number;
+  minimized: boolean;
+  maximized: boolean;
+  snapped: string;
+  focused: boolean;
+}
+
 

@@ -106,6 +106,21 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
+
+  // Cache-first runtime caching for Google Fonts stylesheets & binaries
+  if (url.origin === 'https://fonts.googleapis.com' || url.origin === 'https://fonts.gstatic.com') {
+    event.respondWith(
+      caches.match(req).then((hit) => hit || fetch(req).then((res) => {
+        if (res.ok || res.type === 'opaque') {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((c) => c.put(req, copy));
+        }
+        return res;
+      }).catch(() => caches.match(req)))
+    );
+    return;
+  }
+
   if (url.origin !== self.location.origin) return;
   if (BYPASS_PREFIXES.some((p) => url.pathname.startsWith(p))) return;
 
@@ -169,6 +184,9 @@ export default defineConfig({
     sourcemap: false,
   },
   server: {
+    host: '0.0.0.0',
+    port: 3000,
+    allowedHosts: true,
     middlewareMode: true,
     hmr: false,
   },

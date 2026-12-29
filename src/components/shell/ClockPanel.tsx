@@ -99,7 +99,7 @@ export const ClockPanel: React.FC<ClockPanelProps> = ({
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className="nos-glass-strong nos-panel-enter absolute right-0 top-9 z-[75] max-h-[calc(100vh-56px)] w-84 max-w-[94vw] overflow-y-auto overscroll-contain rounded-2xl p-3.5 text-xs shadow-2xl"
+      className="nos-glass-strong nos-panel-enter fixed inset-x-3 top-[calc(var(--nos-topbar-h)+env(safe-area-inset-top,0px)+8px)] z-[75] mx-auto max-h-[calc(100vh-76px)] w-auto max-w-[348px] overflow-y-auto overscroll-contain rounded-2xl p-3.5 text-xs shadow-2xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-9 sm:mx-0 sm:w-84 sm:max-w-[94vw]"
     >
       {/* Dual AD + BS Date & Week Strip */}
       <div className="border-b border-[var(--nos-border)] pb-3">

@@ -8,7 +8,20 @@ import {
   isValidUsername,
   normalizeVirtualPath,
   resolveConfinedPath,
+  securityHeaders,
 } from '../server/security.ts';
+import {
+  normalizeOpenMeteoForecast,
+  normalizeOpenMeteoGeocode,
+  normalizeWeatherUnit,
+  sanitizeGeocodeQuery,
+  validateCoordinates,
+} from '../server/weather.ts';
+import {
+  computeSnapBounds,
+  computeSnapDetachPosition,
+  detectSnapZone,
+} from '../src/lib/windowManager.ts';
 import { computeSyncDiff } from '../src/lib/syncLogic.ts';
 
 describe('nOS 2.0 Security & Path Confinement', () => {
@@ -953,6 +966,283 @@ describe('nOS 2.8 Clock, Free Maps, App Store, Physics & Shape Library', () => {
     const launcherSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/shell/AppLauncher.tsx'), 'utf8');
     assert.equal(launcherSrc.includes('-translate-x-1/2'), false);
   });
+
+  it('detects all 7 snap zones accurately and computes aligned bounds & detach positions', () => {
+    const wsW = 1200;
+    const wsH = 720;
+
+    // Halves and top maximize
+    assert.equal(detectSnapZone(8, 360, wsW, wsH), 'left');
+    assert.equal(detectSnapZone(1192, 360, wsW, wsH), 'right');
+    assert.equal(detectSnapZone(600, 10, wsW, wsH), 'maximize');
+
+    // Four quarters
+    assert.equal(detectSnapZone(10, 20, wsW, wsH), 'top-left');
+    assert.equal(detectSnapZone(1190, 20, wsW, wsH), 'top-right');
+    assert.equal(detectSnapZone(10, 700, wsW, wsH), 'bottom-left');
+    assert.equal(detectSnapZone(1190, 700, wsW, wsH), 'bottom-right');
+
+    // Interior returns null; small workspace disables snap
+    assert.equal(detectSnapZone(600, 360, wsW, wsH), null);
+    assert.equal(detectSnapZone(5, 5, 360, 240), null);
+
+    // Exact non-overlapping bounds for quarters and halves
+    const tl = computeSnapBounds('top-left', wsW, wsH);
+    const tr = computeSnapBounds('top-right', wsW, wsH);
+    const bl = computeSnapBounds('bottom-left', wsW, wsH);
+    const br = computeSnapBounds('bottom-right', wsW, wsH);
+    assert.ok(tl.x + tl.width < tr.x);
+    assert.ok(tl.y + tl.height < bl.y);
+    assert.equal(bl.y, br.y);
+    assert.deepEqual(computeSnapBounds('maximize', wsW, wsH), { x: 0, y: 0, width: wsW, height: wsH });
+
+    // Proportional drag-out detach keeps pointer inside titlebar horizontally & vertically
+    const detached = computeSnapDetachPosition(600, 12, 680, 440, wsW, wsH);
+    assert.ok(detached.x <= 600 && detached.x + 680 >= 600);
+    assert.ok(detached.y >= 0);
+
+    // Session restore preserves valid quarter snap and sanitizes invalid snap values
+    const restored = restoreSession(
+      {
+        version: 1,
+        savedAt: Date.now(),
+        focusedId: 'w1',
+        windows: [
+          { id: 'w1', appId: 'terminal', title: 'Terminal', x: 10, y: 10, width: 500, height: 320, zIndex: 10, minimized: false, maximized: false, snapped: 'top-right', openedAt: 1, lastFocusedAt: 2 },
+          { id: 'w2', appId: 'files', title: 'Files', x: 20, y: 20, width: 500, height: 320, zIndex: 11, minimized: false, maximized: false, snapped: 'bogus', openedAt: 1, lastFocusedAt: 1 },
+        ],
+      },
+      new Set(['terminal', 'files']),
+      () => ({ defaultSize: { width: 500, height: 320 }, minSize: { width: 300, height: 220 } }),
+      wsW,
+      wsH,
+      false
+    );
+    assert.equal(restored.windows[0]?.snapped, 'top-right');
+    assert.equal(restored.windows[1]?.snapped, 'none');
+  });
+
+  it('validates Open-Meteo weather proxy inputs and normalizes forecast & geocode payloads', () => {
+    assert.deepEqual(validateCoordinates('27.7172', '85.324'), { lat: 27.7172, lon: 85.324 });
+    assert.equal(validateCoordinates('91', '0'), null);
+    assert.equal(validateCoordinates('0', '-181'), null);
+    assert.equal(validateCoordinates('NaN', '85'), null);
+    assert.equal(validateCoordinates('', '85'), null);
+
+    assert.equal(normalizeWeatherUnit('f'), 'f');
+    assert.equal(normalizeWeatherUnit('F'), 'f');
+    assert.equal(normalizeWeatherUnit('c'), 'c');
+    assert.equal(normalizeWeatherUnit('kelvin'), 'c');
+
+    assert.equal(sanitizeGeocodeQuery('a'), null);
+    assert.equal(sanitizeGeocodeQuery('  Kathmandu\u0000  '), 'Kathmandu');
+    assert.equal(sanitizeGeocodeQuery('x'.repeat(81)), null);
+
+    const normalized = normalizeOpenMeteoForecast(
+      {
+        latitude: 27.71,
+        longitude: 85.32,
+        timezone: 'Asia/Kathmandu',
+        current: {
+          time: '2026-12-29T12:00',
+          temperature_2m: 18.4,
+          apparent_temperature: 17.8,
+          relative_humidity_2m: 44,
+          wind_speed_10m: 9.2,
+          precipitation: 0,
+          weather_code: 1,
+          is_day: 1,
+        },
+        hourly: {
+          time: ['2026-12-29T11:00', '2026-12-29T12:00', '2026-12-29T13:00'],
+          temperature_2m: [17, 18.4, 19.1],
+          precipitation_probability: [5, 10, 15],
+          weather_code: [1, 1, 2],
+          is_day: [1, 1, 1],
+        },
+        daily: {
+          time: ['2026-12-29', '2026-12-30'],
+          weather_code: [1, 61],
+          temperature_2m_max: [21, 17],
+          temperature_2m_min: [8, 9],
+          precipitation_probability_max: [10, 75],
+        },
+      },
+      'c',
+      27.71,
+      85.32,
+      12345
+    );
+    assert.equal(normalized.current.temperature, 18.4);
+    assert.equal(normalized.current.humidity, 44);
+    assert.equal(normalized.hourly[0]?.time, '2026-12-29T12:00');
+    assert.equal(normalized.daily.length, 2);
+    assert.equal(normalized.windUnit, 'km/h');
+    assert.equal(normalized.stale, false);
+
+    const geo = normalizeOpenMeteoGeocode({
+      results: [
+        { name: 'Pokhara', admin1: 'Gandaki', country: 'Nepal', latitude: 28.2096, longitude: 83.9856, timezone: 'Asia/Kathmandu' },
+        { name: 'Bad', latitude: 999, longitude: 0 },
+      ],
+    });
+    assert.equal(geo.length, 1);
+    assert.equal(geo[0]?.name, 'Pokhara');
+  });
+
+  it('allows same-origin camera, microphone, and geolocation for WebRTC calls & weather, and enforces PWA & UI tokens', () => {
+    const headers: Record<string, string> = {};
+    const middleware = securityHeaders(true);
+    middleware({} as never, { setHeader: (k: string, v: string) => { headers[k] = v; } } as never, () => {});
+    assert.equal(headers['Permissions-Policy'], 'camera=(self), microphone=(self), geolocation=(self)');
+
+    const manifest = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'public/manifest.webmanifest'), 'utf8'));
+    assert.equal(manifest.id, '/');
+    const anyIcons = (manifest.icons as Array<{ purpose?: string }>).filter((i) => i.purpose === 'any');
+    const maskableIcons = (manifest.icons as Array<{ purpose?: string }>).filter((i) => i.purpose === 'maskable');
+    assert.ok(anyIcons.length >= 2);
+    assert.equal(maskableIcons.length, 1);
+
+    const indexHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+    assert.ok(indexHtml.includes('name="mobile-web-app-capable"'));
+
+    const cssSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/styles/index.css'), 'utf8');
+    assert.ok(cssSrc.includes('--nos-window-alpha:'));
+    assert.ok(cssSrc.includes('--nos-window-strong-alpha:'));
+    assert.ok(cssSrc.includes('select.nos-input'));
+    assert.ok(cssSrc.includes('appearance: none;'));
+  });
 });
 
+import { clampBackdropBlur } from '../src/lib/windowManager.ts';
+import { eventsToJsonl, filterKernelEvents } from '../src/services/eventBus.ts';
+import { parseAuditLine, sanitizeAuditText } from '../server/audit.ts';
+import {
+  appendCommMessage,
+  createDmChannelId,
+  createRoom,
+  sanitizeMessageText,
+  sanitizeRoomName,
+} from '../server/comm.ts';
+import {
+  generateRemoteCode,
+  isValidRemoteInput,
+  isValidWsOrigin,
+  normalizeRemoteCode,
+} from '../server/realtime.ts';
+
+describe('nOS 2.9 Blur Controls, Kernel Event Log, Realtime Hub & Remote Access', () => {
+  it('clamps and persists backdropBlurPx strictly within 0..40px', () => {
+    assert.equal(clampBackdropBlur(undefined), undefined);
+    assert.equal(clampBackdropBlur(Number.NaN), undefined);
+    assert.equal(clampBackdropBlur(-5), 0);
+    assert.equal(clampBackdropBlur(22.4), 22);
+    assert.equal(clampBackdropBlur(99), 40);
+
+    const migrated = migrateUserSettings({ backdropBlurPx: 28 });
+    assert.equal(migrated.settings.backdropBlurPx, 28);
+    const clamped = migrateUserSettings({ backdropBlurPx: 120 });
+    assert.equal(clamped.settings.backdropBlurPx, 40);
+  });
+
+  it('filters kernel event logs and exports valid JSONL', () => {
+    const sample = [
+      { id: '1', ts: 1000, source: 'kernel' as const, level: 'info' as const, action: 'service.start', summary: 'Started vfsd' },
+      { id: '2', ts: 2000, source: 'vfs' as const, level: 'warn' as const, action: 'vfs.delete', summary: 'Deleted note.md' },
+      { id: '3', ts: 3000, source: 'ws' as const, level: 'error' as const, action: 'ws.error', summary: 'Socket closed' },
+    ];
+    assert.equal(filterKernelEvents(sample, { source: 'vfs' }).length, 1);
+    assert.equal(filterKernelEvents(sample, { level: 'error' }).length, 1);
+    assert.equal(filterKernelEvents(sample, { query: 'note.md' })[0]?.id, '2');
+
+    const jsonl = eventsToJsonl(sample);
+    const lines = jsonl.split('\n');
+    assert.equal(lines.length, 3);
+    assert.equal(JSON.parse(lines[1]).action, 'vfs.delete');
+  });
+
+  it('sanitizes audit text without control characters and parses JSONL safely', () => {
+    assert.equal(sanitizeAuditText('ok\u0000\u001btext\n'), 'oktext');
+    assert.equal(parseAuditLine('not-json'), null);
+    const parsed = parseAuditLine(JSON.stringify({
+      id: 'abc',
+      ts: 1234,
+      actorUserId: 'u1',
+      actorUsername: 'alice',
+      category: 'auth',
+      level: 'info',
+      action: 'auth.login',
+      detail: 'Signed in',
+    }));
+    assert.equal(parsed?.actorUsername, 'alice');
+    assert.equal(parsed?.action, 'auth.login');
+  });
+
+  it('validates Messenger channels, room names, sanitization, and idempotent message IDs', () => {
+    assert.equal(createDmChannelId('b', 'a'), 'dm:a:b');
+    assert.equal(createDmChannelId('a', 'b'), 'dm:a:b');
+    assert.equal(sanitizeRoomName('  Dev Team!! '), 'dev-team');
+    assert.equal(sanitizeRoomName('x'), null);
+    assert.equal(sanitizeMessageText('   '), null);
+    assert.equal(sanitizeMessageText('hello\u0000world'), 'helloworld');
+
+    const room = createRoom(`unit-${Date.now().toString(36)}`);
+    const id = `msg-${Date.now()}-abcdef`;
+    const first = appendCommMessage({
+      id,
+      channelId: room.id,
+      senderId: 'u-test',
+      senderName: 'Test User',
+      senderUsername: 'testuser',
+      text: 'Hello realtime',
+    });
+    const second = appendCommMessage({
+      id,
+      channelId: room.id,
+      senderId: 'u-test',
+      senderName: 'Test User',
+      senderUsername: 'testuser',
+      text: 'Hello realtime',
+    });
+    assert.equal(first.duplicate, false);
+    assert.equal(second.duplicate, true);
+    assert.equal(first.message.id, second.message.id);
+  });
+
+  it('validates WebSocket Origin, remote invite codes, and bounded remote inputs', () => {
+    assert.equal(isValidWsOrigin('https://example.com', 'example.com'), true);
+    assert.equal(isValidWsOrigin('https://evil.com', 'example.com'), false);
+    assert.equal(isValidWsOrigin('not-a-url', 'example.com'), false);
+
+    const code = generateRemoteCode();
+    assert.equal(code.length, 6);
+    assert.equal(normalizeRemoteCode(` ${code.toLowerCase()} `), code);
+    assert.equal(normalizeRemoteCode('ABC'), null);
+
+    assert.deepEqual(isValidRemoteInput({ kind: 'move', x: 1.8, y: -0.5 }), {
+      kind: 'move',
+      x: 1,
+      y: 0,
+      windowId: undefined,
+    });
+    assert.deepEqual(isValidRemoteInput({ kind: 'focus', windowId: 'w-123' }), {
+      kind: 'focus',
+      windowId: 'w-123',
+    });
+    assert.equal(isValidRemoteInput({ kind: 'focus' }), null);
+    assert.equal(isValidRemoteInput({ kind: 'shell', cmd: 'rm -rf' }), null);
+  });
+
+  it('registers kernellogs, messenger, and remote apps within compact default bounds', () => {
+    const ids = new Set(APP_REGISTRY.map((a) => a.id));
+    assert.ok(ids.has('kernellogs'));
+    assert.ok(ids.has('messenger'));
+    assert.ok(ids.has('remote'));
+    for (const id of ['kernellogs', 'messenger', 'remote'] as const) {
+      const app = APP_REGISTRY.find((a) => a.id === id)!;
+      assert.ok(app.defaultSize.width <= 760);
+      assert.ok(app.defaultSize.height <= 490);
+    }
+  });
+});
 

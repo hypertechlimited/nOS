@@ -5,7 +5,10 @@ import {
   Image as ImageIcon,
   Layout,
   Menu,
+  Monitor,
   Palette,
+  RefreshCw,
+  RotateCcw,
   Shield,
   Trash2,
   Upload,
@@ -28,12 +31,43 @@ import {
   type AppId,
   type AppRuntimeProps,
   type GlassMode,
+  type PublicSessionDescriptor,
   type PublicUser,
   type SoundPack,
   type StorageUsageSummary,
   type SystemInfo,
   type ThemeId,
 } from '../types/os';
+
+const BLUR_PRESETS: Array<{ id: string; label: string; px: number }> = [
+  { id: 'crisp', label: 'Crisp', px: 6 },
+  { id: 'balanced', label: 'Balanced', px: 20 },
+  { id: 'frosted', label: 'Frosted', px: 28 },
+  { id: 'ultra', label: 'Ultra', px: 36 },
+];
+
+const DEFAULT_BLUR_BY_GLASS: Record<GlassMode, number> = {
+  clear: 14,
+  balanced: 22,
+  solid: 28,
+};
+
+function summarizeUserAgent(ua: string): string {
+  const s = ua || '';
+  if (!s) return 'Browser session';
+  let browser = 'Browser';
+  if (/Edg\//i.test(s)) browser = 'Edge';
+  else if (/Chrome\//i.test(s)) browser = 'Chrome';
+  else if (/Firefox\//i.test(s)) browser = 'Firefox';
+  else if (/Safari\//i.test(s)) browser = 'Safari';
+  let os = '';
+  if (/Windows/i.test(s)) os = 'Windows';
+  else if (/Mac OS X|Macintosh/i.test(s)) os = 'macOS';
+  else if (/Android/i.test(s)) os = 'Android';
+  else if (/iPhone|iPad/i.test(s)) os = 'iOS';
+  else if (/Linux/i.test(s)) os = 'Linux';
+  return os ? `${browser} on ${os}` : browser;
+}
 
 type SectionId = 'appearance' | 'wallpaper' | 'region' | 'sound' | 'dock' | 'runtime' | 'account';
 
@@ -114,6 +148,8 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
   const [allowReg, setAllowReg] = useState(false);
   const [newUserName, setNewUserName] = useState('');
   const [newUserPass, setNewUserPass] = useState('');
+  const [sessions, setSessions] = useState<PublicSessionDescriptor[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
   const avatarUploadRef = useRef<HTMLInputElement | null>(null);
 
   const isMobile = layoutMode === 'mobile';
@@ -159,9 +195,28 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
     }
   }, [user.role]);
 
+  const loadSessions = useCallback(async () => {
+    if (isStaticMode()) {
+      setSessions([]);
+      return;
+    }
+    setSessionsLoading(true);
+    try {
+      const data = await apiFetch<{ sessions: PublicSessionDescriptor[] }>('/api/sessions');
+      setSessions(data.sessions);
+    } catch {
+      setSessions([]);
+    } finally {
+      setSessionsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
-    if (section === 'account') loadAdminUsers();
-  }, [section, loadAdminUsers]);
+    if (section === 'account') {
+      void loadAdminUsers();
+      void loadSessions();
+    }
+  }, [section, loadAdminUsers, loadSessions]);
 
   const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -331,13 +386,117 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
                   <OsSegmented<GlassMode>
                     value={settings.glassMode}
                     reducedMotion={settings.reducedMotion}
-                    onChange={(mode) => updateSettings({ glassMode: mode })}
+                    onChange={(mode) => updateSettings({ glassMode: mode, backdropBlurPx: undefined })}
                     options={[
                       { id: 'clear', label: 'Clear' },
                       { id: 'balanced', label: 'Balanced' },
                       { id: 'solid', label: 'Solid' },
                     ]}
                   />
+                </div>
+              </div>
+
+              <div className="space-y-3 rounded-2xl border border-[var(--nos-border)] bg-white/[0.03] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold">Backdrop Blur Intensity</h3>
+                    <p className="mt-0.5 text-[11px] text-[var(--nos-muted)]">
+                      Fine-tune glass blur across open windows, menus, and popovers in real time.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono-tabular text-xs font-medium text-[var(--nos-text)]">
+                      {typeof settings.backdropBlurPx === 'number'
+                        ? `${settings.backdropBlurPx} px`
+                        : `${DEFAULT_BLUR_BY_GLASS[settings.glassMode]} px · Default`}
+                    </span>
+                    {typeof settings.backdropBlurPx === 'number' && (
+                      <button
+                        type="button"
+                        onClick={() => void updateSettings({ backdropBlurPx: undefined })}
+                        className="nos-btn px-2 py-1 text-[11px]"
+                        title="Reset blur to preset default"
+                      >
+                        <RotateCcw className="h-3 w-3" /> Reset
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <OsSlider
+                  min={0}
+                  max={40}
+                  step={1}
+                  value={
+                    typeof settings.backdropBlurPx === 'number'
+                      ? settings.backdropBlurPx
+                      : DEFAULT_BLUR_BY_GLASS[settings.glassMode]
+                  }
+                  onChange={(val) => void updateSettings({ backdropBlurPx: val })}
+                  ariaLabel="Blur radius"
+                />
+
+                <div className="flex flex-wrap gap-1.5">
+                  {BLUR_PRESETS.map((preset) => {
+                    const effective =
+                      typeof settings.backdropBlurPx === 'number'
+                        ? settings.backdropBlurPx
+                        : DEFAULT_BLUR_BY_GLASS[settings.glassMode];
+                    const active = effective === preset.px;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => void updateSettings({ backdropBlurPx: preset.px })}
+                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                          active
+                            ? 'border-[var(--nos-primary)] bg-[var(--nos-primary)]/18 text-[var(--nos-text)]'
+                            : 'border-[var(--nos-border)] bg-white/[0.03] text-[var(--nos-muted)] hover:bg-white/8 hover:text-[var(--nos-text)]'
+                        }`}
+                      >
+                        {preset.label} <span className="font-mono-tabular opacity-75">{preset.px}px</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="relative h-24 w-full overflow-hidden rounded-xl border border-[var(--nos-border)]">
+                  <VectorWallpaper wallpaper="vector:orbital" theme={settings.theme} />
+                  <div className="absolute inset-0 flex items-center justify-center p-3">
+                    <div
+                      className="flex w-full max-w-sm items-center justify-between gap-3 rounded-xl border border-[var(--nos-border-strong)] px-3.5 py-2.5 shadow-sm"
+                      style={{
+                        background: 'rgba(15, 23, 42, var(--nos-window-alpha, 0.78))',
+                        backdropFilter: `blur(${
+                          typeof settings.backdropBlurPx === 'number'
+                            ? settings.backdropBlurPx
+                            : DEFAULT_BLUR_BY_GLASS[settings.glassMode]
+                        }px) saturate(140%)`,
+                        WebkitBackdropFilter: `blur(${
+                          typeof settings.backdropBlurPx === 'number'
+                            ? settings.backdropBlurPx
+                            : DEFAULT_BLUR_BY_GLASS[settings.glassMode]
+                        }px) saturate(140%)`,
+                      }}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-white">Live Glass Preview</div>
+                        <div className="truncate text-[10px] text-slate-300">
+                          {settings.glassMode} surface ·{' '}
+                          <span className="font-mono-tabular">
+                            {typeof settings.backdropBlurPx === 'number'
+                              ? settings.backdropBlurPx
+                              : DEFAULT_BLUR_BY_GLASS[settings.glassMode]}
+                            px
+                          </span>{' '}
+                          blur
+                        </div>
+                      </div>
+                      <span className="font-mono-tabular rounded-md border border-white/15 bg-white/10 px-2 py-0.5 text-[10px] text-white">
+                        Aa 12:40
+                      </span>
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -857,6 +1016,99 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
                   {pwBusy ? 'Updating…' : 'Update Password'}
                 </button>
               </form>
+
+              <div className="space-y-3 rounded-2xl border border-[var(--nos-border)] bg-white/[0.03] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold">Active Sessions</h3>
+                    <p className="mt-0.5 text-[11px] text-[var(--nos-muted)]">
+                      Manage browsers signed in to your account. Revoking immediately closes live connections.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void loadSessions()}
+                      disabled={sessionsLoading || isStaticMode()}
+                      className="nos-btn px-2 py-1 text-[11px]"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${sessionsLoading ? 'animate-spin' : ''}`} /> Refresh
+                    </button>
+                    {sessions.some((s) => !s.isCurrent) && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const res = await apiFetch<{ revoked: number }>('/api/sessions/revoke-others', {
+                              method: 'POST',
+                            });
+                            notify(`Revoked ${res.revoked} other session(s).`, 'success');
+                            void loadSessions();
+                          } catch (err) {
+                            notify(err instanceof Error ? err.message : 'Unable to revoke sessions.', 'error');
+                          }
+                        }}
+                        className="nos-btn nos-btn-danger px-2.5 py-1 text-[11px]"
+                      >
+                        Revoke Others
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {isStaticMode() ? (
+                  <p className="text-[11px] text-[var(--nos-muted)]">
+                    Session management requires the live nOS server.
+                  </p>
+                ) : sessionsLoading && sessions.length === 0 ? (
+                  <p className="text-[11px] text-[var(--nos-muted)]">Loading sessions…</p>
+                ) : sessions.length === 0 ? (
+                  <p className="text-[11px] text-[var(--nos-muted)]">No active sessions found.</p>
+                ) : (
+                  <div className="divide-y divide-[var(--nos-border)] rounded-xl border border-[var(--nos-border)]">
+                    {sessions.map((s) => (
+                      <div key={s.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <Monitor className="h-4 w-4 shrink-0 text-[var(--nos-muted)]" />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 text-xs font-medium">
+                              <span className="truncate">{summarizeUserAgent(s.userAgent)}</span>
+                              {s.isCurrent && (
+                                <span className="text-[10px] font-semibold text-emerald-400">Current</span>
+                              )}
+                            </div>
+                            <div className="font-mono-tabular text-[10px] text-[var(--nos-muted)]">
+                              ID {s.id} · Signed in {new Date(s.createdAt).toLocaleDateString()} · Expires{' '}
+                              {new Date(s.expiresAt).toLocaleDateString()}
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const res = await apiFetch<{ isCurrent: boolean }>(`/api/sessions/${s.id}`, {
+                                method: 'DELETE',
+                              });
+                              if (res.isCurrent) {
+                                await onSignOut();
+                                return;
+                              }
+                              notify('Session revoked.', 'info');
+                              void loadSessions();
+                            } catch (err) {
+                              notify(err instanceof Error ? err.message : 'Unable to revoke session.', 'error');
+                            }
+                          }}
+                          className="nos-btn nos-btn-danger px-2 py-1 text-[11px]"
+                        >
+                          Revoke
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
 
               {user.role === 'admin' && (
                 <div className="space-y-3 rounded-2xl border border-[var(--nos-border)] bg-white/[0.03] p-4">

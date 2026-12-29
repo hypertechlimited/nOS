@@ -56,7 +56,7 @@ export function securityHeaders(isProd: boolean) {
     res.setHeader('Content-Security-Policy', csp);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(self)');
 
     if (ENABLE_COI) {
       res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
