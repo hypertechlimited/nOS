@@ -1131,7 +1131,7 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
             <div className="border-b border-[var(--nos-border)] px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--nos-muted)]">
               Outline ({outlineHeadings.length})
             </div>
-            <div className="flex-1 overflow-y-auto p-1.5 space-y-0.5">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5 space-y-0.5">
               {outlineHeadings.length === 0 ? (
                 <p className="p-2 text-[11px] text-[var(--nos-muted)]">Add # headings to build an outline.</p>
               ) : (

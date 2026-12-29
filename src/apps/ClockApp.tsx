@@ -297,7 +297,7 @@ export const ClockApp: React.FC<AppRuntimeProps> = ({
       </aside>
 
       {/* Right Multi-Mode Pane */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <div className="flex shrink-0 items-center gap-1 border-b border-[var(--nos-border)] bg-black/10 px-3 py-2 overflow-x-auto">
           {(
             [

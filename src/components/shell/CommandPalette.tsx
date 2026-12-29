@@ -156,6 +156,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onNotify,
 }) => {
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
   const [fileHits, setFileHits] = useState<VfsEntry[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [wfRules, setWfRules] = useState(() => workflowService.getSnapshot().rules);
@@ -513,45 +514,91 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   const safeSelected = Math.min(selectedIndex, Math.max(0, results.length - 1));
 
+  const keepIndexVisible = (nextIdx: number) => {
+    const container = listRef.current;
+    if (!container) return;
+    const item = container.children[nextIdx] as HTMLElement | undefined;
+    if (!item) return;
+    const top = item.offsetTop;
+    const bottom = top + item.offsetHeight;
+    if (top < container.scrollTop) {
+      container.scrollTop = Math.max(0, top - 6);
+    } else if (bottom > container.scrollTop + container.clientHeight) {
+      container.scrollTop = bottom - container.clientHeight + 6;
+    }
+  };
+
   return (
     <div
-      className="nos-no-print fixed inset-0 z-[90] flex items-start justify-center bg-black/45 p-3 sm:p-4 pt-12 sm:pt-20 backdrop-blur-sm"
-      onClick={onClose}
+      className="nos-no-print fixed inset-0 z-[105] flex items-start justify-center bg-black/50 p-3 pt-14 backdrop-blur-sm sm:p-4 sm:pt-20"
+      onClick={(e) => {
+        e.stopPropagation();
+        onClose();
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Spotlight Search"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="nos-glass-strong flex max-h-[82vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl shadow-2xl"
+        className="nos-glass-strong nos-panel-enter flex max-h-[min(78vh,540px)] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[var(--nos-border-strong)] shadow-2xl"
       >
-        <div className="flex shrink-0 items-center gap-2.5 border-b border-[var(--nos-border)] px-4 py-3">
-          <Search className="h-4 w-4 text-[var(--nos-muted)]" />
+        <div className="flex shrink-0 items-center gap-2.5 border-b border-[var(--nos-border)] px-4 py-3.5">
+          <Search className="h-4.5 w-4.5 shrink-0 text-[var(--nos-primary)]" />
           <input
             ref={inputRef}
             type="text"
             value={query}
+            aria-label="Spotlight search query"
             onChange={(e) => {
               onQueryChange(e.target.value);
               setSelectedIndex(0);
               setPendingWriteIntent(null);
+              if (listRef.current) listRef.current.scrollTop = 0;
             }}
             onKeyDown={(e) => {
               if (e.key === 'ArrowDown') {
                 e.preventDefault();
-                setSelectedIndex((i) => Math.min(results.length - 1, i + 1));
+                setSelectedIndex((i) => {
+                  const next = Math.min(results.length - 1, i + 1);
+                  requestAnimationFrame(() => keepIndexVisible(next));
+                  return next;
+                });
               } else if (e.key === 'ArrowUp') {
                 e.preventDefault();
-                setSelectedIndex((i) => Math.max(0, i - 1));
+                setSelectedIndex((i) => {
+                  const next = Math.max(0, i - 1);
+                  requestAnimationFrame(() => keepIndexVisible(next));
+                  return next;
+                });
               } else if (e.key === 'Enter' && results[safeSelected]) {
                 e.preventDefault();
                 results[safeSelected].run();
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                onClose();
               }
             }}
-            placeholder="Try 'bs today', 'events', 'timer 25', 'new note Idea :: details', or app…"
+            placeholder="Spotlight Search — apps, files, math (24*7), 'bs today', or commands…"
             className="w-full bg-transparent text-sm outline-none placeholder:text-[var(--nos-muted)]"
           />
+          {query && (
+            <button
+              type="button"
+              onClick={() => {
+                onQueryChange('');
+                setSelectedIndex(0);
+                inputRef.current?.focus({ preventScroll: true });
+              }}
+              className="rounded-md px-1.5 py-0.5 text-[10px] text-[var(--nos-muted)] hover:bg-white/10 hover:text-[var(--nos-text)]"
+            >
+              Clear
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}
-            className="font-mono-tabular text-[11px] text-[var(--nos-muted)] hover:text-[var(--nos-text)]"
+            className="font-mono-tabular shrink-0 rounded-md border border-[var(--nos-border)] px-1.5 py-0.5 text-[10px] text-[var(--nos-muted)] hover:bg-white/10 hover:text-[var(--nos-text)]"
           >
             ESC
           </button>
@@ -559,7 +606,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
         {/* Write Confirmation Gate */}
         {pendingWriteIntent && (
-          <div className="shrink-0 border-b border-amber-400/35 bg-amber-500/12 p-3 space-y-2">
+          <div className="shrink-0 space-y-2 border-b border-amber-400/35 bg-amber-500/12 p-3">
             <div className="flex items-center justify-between gap-2">
               <span className="flex items-center gap-1.5 text-xs font-semibold text-amber-100">
                 <ShieldAlert className="h-4 w-4 shrink-0 text-amber-400" />
@@ -579,7 +626,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               <button
                 type="button"
                 onClick={() => setPendingWriteIntent(null)}
-                className="nos-btn py-1 px-2.5 text-[11px]"
+                className="nos-btn px-2.5 py-1 text-[11px]"
               >
                 Cancel
               </button>
@@ -587,7 +634,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 type="button"
                 disabled={agentBusy}
                 onClick={() => void executeIntentNow(pendingWriteIntent, false)}
-                className="nos-btn nos-btn-primary py-1 px-3 text-[11px]"
+                className="nos-btn nos-btn-primary px-3 py-1 text-[11px]"
               >
                 <Play className="h-3 w-3" /> {agentBusy ? 'Running…' : 'Confirm & Execute'}
               </button>
@@ -597,7 +644,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
         {/* Live Agentic Tool Output Card */}
         {agentResult && (
-          <div className="shrink-0 border-b border-[var(--nos-border)] bg-black/25 p-3 space-y-1.5">
+          <div className="shrink-0 space-y-1.5 border-b border-[var(--nos-border)] bg-black/25 p-3">
             <div className="flex items-center justify-between gap-2">
               <span className="flex items-center gap-1.5 truncate text-[11px] font-semibold">
                 {agentResult.ok ? (
@@ -627,9 +674,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           </div>
         )}
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        <div ref={listRef} className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
           {results.length === 0 ? (
-            <p className="py-6 text-center text-xs text-[var(--nos-muted)]">No matching apps, files, or commands.</p>
+            <p className="py-8 text-center text-xs text-[var(--nos-muted)]">
+              No matching apps, files, or commands for &ldquo;{query}&rdquo;.
+            </p>
           ) : (
             results.map((item, idx) => {
               const Icon = item.icon;
@@ -640,14 +689,16 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                   type="button"
                   onClick={item.run}
                   onMouseEnter={() => setSelectedIndex(idx)}
-                  className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors ${
-                    isSel ? 'bg-[var(--nos-primary)]/18' : 'hover:bg-white/10'
+                  className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-[background-color,transform] duration-100 ${
+                    isSel ? 'bg-[var(--nos-primary)]/20 text-[var(--nos-text)]' : 'hover:bg-white/8'
                   }`}
                 >
                   {item.badgeId ? (
                     <AppIconBadge appId={item.badgeId} size="xs" />
                   ) : (
-                    <Icon className="h-4 w-4 shrink-0 text-[var(--nos-primary)]" />
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-white/8 text-[var(--nos-primary)]">
+                      <Icon className="h-3.5 w-3.5" />
+                    </span>
                   )}
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-xs font-semibold">{item.label}</div>
@@ -660,10 +711,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center justify-between border-t border-[var(--nos-border)] bg-black/15 px-3 py-1.5 text-[10px] text-[var(--nos-muted)]">
-          <span className="flex items-center gap-1 truncate">
-            <TermIcon className="h-3 w-3 text-[var(--nos-primary)]" />
-            Read commands auto-run · Writes require confirmation
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--nos-border)] bg-black/15 px-3.5 py-2 text-[10px] text-[var(--nos-muted)]">
+          <span className="flex items-center gap-1.5 truncate">
+            <TermIcon className="h-3 w-3 shrink-0 text-[var(--nos-primary)]" />
+            <span>↑↓ Navigate · Enter Open · Try &lsquo;24*7&rsquo; or &lsquo;maps&rsquo;</span>
           </span>
           <button
             type="button"

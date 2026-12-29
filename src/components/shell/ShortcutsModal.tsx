@@ -32,7 +32,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, onClose })
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="nos-glass-strong flex max-h-[85vh] w-full max-w-md flex-col overflow-hidden rounded-3xl p-5 sm:p-6 text-xs"
+        className="nos-glass-strong nos-panel-enter flex max-h-[85vh] w-full max-w-md flex-col overflow-hidden rounded-3xl p-5 sm:p-6 text-xs"
       >
         <div className="mb-4 flex shrink-0 items-center justify-between">
           <h3 className="text-base font-semibold">Keyboard Shortcuts</h3>

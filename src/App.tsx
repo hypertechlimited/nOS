@@ -3,6 +3,15 @@ import { AuthGate } from './components/AuthGate';
 import { DesktopShell } from './components/DesktopShell';
 import { apiFetch } from './lib/api';
 import { playOsSound } from './lib/sound';
+import {
+  createStaticGuestUser,
+  createStaticSystemInfo,
+  isStaticMode,
+  loadStaticSettings,
+  saveStaticSettings,
+  setStaticMode,
+  STATIC_MODE_ENV,
+} from './lib/staticMode';
 import { migrateUserSettings } from './lib/windowManager';
 import {
   DEFAULT_SETTINGS,
@@ -26,6 +35,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const onExpired = () => {
+      if (isStaticMode()) return;
       setSessionNotice('Your session expired. Sign in again to resume your workspace.');
       setAuthStatus((prev) =>
         prev
@@ -39,7 +49,30 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('nos:session-expired', onExpired);
   }, []);
 
+  const activateStaticWorkspace = useCallback(() => {
+    setStaticMode(true);
+    const guest = createStaticGuestUser();
+    const stored = loadStaticSettings();
+    const { settings: migrated } = migrateUserSettings(stored || {});
+    settingsRef.current = migrated;
+    setSettings(migrated);
+    setSystemInfo(createStaticSystemInfo());
+    setAuthStatus({
+      needsSetup: false,
+      allowRegistration: false,
+      user: guest,
+      activeSessions: 1,
+    });
+  }, []);
+
   const loadSettingsForUser = useCallback(async () => {
+    if (isStaticMode()) {
+      const stored = loadStaticSettings();
+      const { settings: migrated } = migrateUserSettings(stored || {});
+      settingsRef.current = migrated;
+      setSettings(migrated);
+      return;
+    }
     try {
       const data = await apiFetch<{ settings: Partial<UserSettings> }>('/api/settings');
       const { settings: migrated, migrated: didMigrate } = migrateUserSettings(data.settings);
@@ -60,12 +93,20 @@ export const App: React.FC = () => {
   useEffect(() => {
     let active = true;
     (async () => {
+      if (STATIC_MODE_ENV) {
+        if (active) {
+          activateStaticWorkspace();
+          setLoading(false);
+        }
+        return;
+      }
       try {
         const [status, info] = await Promise.all([
           apiFetch<AuthStatus>('/api/auth/status'),
           apiFetch<SystemInfo>('/api/system/info'),
         ]);
         if (!active) return;
+        setStaticMode(false);
         setAuthStatus(status);
         setSystemInfo(info);
         if (status.user) {
@@ -73,7 +114,8 @@ export const App: React.FC = () => {
         }
       } catch {
         if (!active) return;
-        setAuthStatus({ needsSetup: false, allowRegistration: false, user: null, activeSessions: 0 });
+        // Static hosting fallback (e.g., GitHub Pages without Express API)
+        activateStaticWorkspace();
       } finally {
         if (active) setLoading(false);
       }
@@ -81,7 +123,7 @@ export const App: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [loadSettingsForUser]);
+  }, [activateStaticWorkspace, loadSettingsForUser]);
 
   const handleAuthenticated = useCallback(
     async (user: PublicUser) => {
@@ -103,6 +145,10 @@ export const App: React.FC = () => {
     const next: UserSettings = { ...settingsRef.current, ...patch };
     settingsRef.current = next;
     setSettings(next);
+    if (isStaticMode()) {
+      saveStaticSettings(next);
+      return;
+    }
     try {
       await apiFetch('/api/settings', {
         method: 'POST',
@@ -115,6 +161,16 @@ export const App: React.FC = () => {
 
   const handleSignOut = useCallback(async () => {
     setSessionNotice(null);
+    if (isStaticMode()) {
+      const guest = createStaticGuestUser();
+      setAuthStatus({
+        needsSetup: false,
+        allowRegistration: false,
+        user: guest,
+        activeSessions: 1,
+      });
+      return;
+    }
     await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     setAuthStatus((prev) => ({
       needsSetup: false,

@@ -115,7 +115,7 @@ export const APP_REGISTRY: AppDefinition[] = [
   {
     id: 'maps',
     name: 'Maps',
-    description: 'Free OpenStreetMap & Carto slippy tiles, search, ruler & saved pins',
+    description: 'Free OSM 3D, Satellite Hybrid & Esri imagery, search, ruler & pins',
     category: 'Web Apps',
     icon: Compass,
     accent: '#34d399',

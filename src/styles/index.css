@@ -211,11 +211,11 @@ body,
 @keyframes nos-popover-enter {
   from {
     opacity: 0;
-    transform: translate3d(-50%, 10px, 0) scale(0.96);
+    transform: translate3d(0, 12px, 0) scale(0.965);
   }
   to {
     opacity: 1;
-    transform: translate3d(-50%, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
@@ -230,16 +230,49 @@ body,
   }
 }
 
+@keyframes nos-menu-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
 .nos-window-enter {
   animation: nos-window-enter var(--nos-spring-ms) var(--nos-ease) both;
 }
 
 .nos-popover-enter {
   animation: nos-popover-enter var(--nos-spring-ms) var(--nos-ease) both;
+  transform-origin: center bottom;
 }
 
 .nos-panel-enter {
   animation: nos-panel-enter var(--nos-spring-ms) var(--nos-ease) both;
+}
+
+.nos-menu-enter {
+  animation: nos-menu-enter 160ms var(--nos-ease) both;
+  transform-origin: top left;
+}
+
+.nos-card-spring {
+  transition:
+    transform var(--nos-spring-ms) var(--nos-ease),
+    border-color 160ms ease,
+    background-color 160ms ease,
+    box-shadow 180ms ease;
+}
+
+.nos-card-spring:hover {
+  transform: translate3d(0, -1.5px, 0);
+}
+
+.nos-card-spring:active {
+  transform: translate3d(0, 0, 0) scale(0.975);
 }
 
 .nos-window.is-fluid::before {
@@ -265,6 +298,13 @@ body,
 .nos-window > .nos-window-layer {
   position: relative;
   z-index: 1;
+}
+
+.nos-window-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
 }
 
 /* 8-edge resize handles positioned strictly along the window perimeter */
@@ -421,6 +461,13 @@ body,
 }
 
 /* Subtle custom scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.34) transparent;
+}
+[data-theme="paper"] * {
+  scrollbar-color: rgba(71, 85, 105, 0.32) transparent;
+}
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
@@ -429,11 +476,17 @@ body,
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.28);
+  background: rgba(148, 163, 184, 0.32);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.45);
+  background: rgba(148, 163, 184, 0.52);
+}
+[data-theme="paper"] ::-webkit-scrollbar-thumb {
+  background: rgba(71, 85, 105, 0.28);
+}
+[data-theme="paper"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(71, 85, 105, 0.46);
 }
 
 /* Textpad Find Match Highlighting (identical font metrics on textarea + backdrop) */

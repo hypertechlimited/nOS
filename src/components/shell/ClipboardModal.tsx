@@ -42,7 +42,7 @@ export const ClipboardModal: React.FC<ClipboardModalProps> = ({ open, onClose, o
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="nos-glass-strong flex max-h-[78vh] w-full max-w-md flex-col overflow-hidden rounded-3xl p-4 shadow-2xl"
+        className="nos-glass-strong nos-panel-enter flex max-h-[78vh] w-full max-w-md flex-col overflow-hidden rounded-3xl p-4 shadow-2xl"
       >
         <div className="flex items-center justify-between border-b border-[var(--nos-border)] pb-3">
           <div className="flex items-center gap-2">
@@ -77,7 +77,7 @@ export const ClipboardModal: React.FC<ClipboardModalProps> = ({ open, onClose, o
           className="nos-input mt-3 py-1.5 text-xs"
         />
 
-        <div className="mt-3 flex-1 space-y-2 overflow-y-auto pr-0.5">
+        <div className="mt-3 min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain pr-0.5">
           {filtered.length === 0 ? (
             <p className="py-10 text-center text-xs text-[var(--nos-muted)]">
               {entries.length === 0

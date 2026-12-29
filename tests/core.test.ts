@@ -807,10 +807,15 @@ import {
 } from '../src/lib/physics.ts';
 import { SHAPE_LIBRARY, SHAPE_MAP } from '../src/lib/shapes.ts';
 import {
+  buildLabelOverlayUrl,
+  buildMap3dTransform,
   buildTileUrl,
+  clampPitch,
   formatDistanceKm,
+  generateCityExtrusionMarkers,
   haversineKm,
   lonLatToTileFloat,
+  normalizeBearing,
   tileToLonLat,
 } from '../src/lib/mapMath.ts';
 import { STORE_APPLETS } from '../src/lib/storeCatalog.ts';
@@ -852,8 +857,45 @@ describe('nOS 2.8 Clock, Free Maps, App Store, Physics & Shape Library', () => {
 
     // Build open tile URLs safely & reject out-of-range Y
     assert.match(buildTileUrl('osm', 4, 17, 5), /^https:\/\/tile\.openstreetmap\.org\/4\/1\/5\.png$/);
+    assert.match(
+      buildTileUrl('satellite', 4, 17, 5),
+      /^https:\/\/server\.arcgisonline\.com\/ArcGIS\/rest\/services\/World_Imagery\/MapServer\/tile\/4\/5\/1$/
+    );
+    assert.match(
+      buildTileUrl('satellite-hybrid', 4, 17, 5),
+      /^https:\/\/server\.arcgisonline\.com\/ArcGIS\/rest\/services\/World_Imagery\/MapServer\/tile\/4\/5\/1$/
+    );
+    assert.match(
+      buildTileUrl('osm-hot', 4, 1, 5),
+      /^https:\/\/[abc]\.tile\.openstreetmap\.fr\/hot\/4\/1\/5\.png$/
+    );
+    assert.match(
+      buildLabelOverlayUrl('satellite-hybrid', 4, 1, 5),
+      /^https:\/\/[abc]\.basemaps\.cartocdn\.com\/rastertiles\/voyager_only_labels\/4\/1\/5\.png$/
+    );
+    assert.equal(buildLabelOverlayUrl('osm', 4, 1, 5), '');
     assert.equal(buildTileUrl('osm', 2, 0, -1), '');
     assert.equal(buildTileUrl('osm', 2, 0, 4), '');
+
+    // 3D camera clamping and transform strings
+    assert.equal(clampPitch(-12), 0);
+    assert.equal(clampPitch(99), 64);
+    assert.equal(clampPitch(Number.NaN), 0);
+    assert.equal(normalizeBearing(370), 10);
+    assert.equal(normalizeBearing(-190), 170);
+    assert.equal(normalizeBearing(Number.NaN), 0);
+    assert.equal(buildMap3dTransform(false, 45, -15), 'none');
+    assert.match(
+      buildMap3dTransform(true, 45, -15),
+      /^perspective\(1080px\) rotateX\(45deg\) rotateZ\(-15deg\) scale\([0-9.]+\)$/
+    );
+
+    // Deterministic 3D city extrusion markers
+    const markersA = generateCityExtrusionMarkers(ktm.lat, ktm.lon);
+    const markersB = generateCityExtrusionMarkers(ktm.lat, ktm.lon);
+    assert.equal(markersA.length, 12);
+    assert.deepEqual(markersA, markersB);
+    assert.ok(markersA.every((m) => m.heightPx >= 18 && m.widthPx > 0 && m.depthPx > 0));
 
     const everest = { lat: 27.9881, lon: 86.925 };
     const dist = haversineKm(ktm, everest);
@@ -902,6 +944,14 @@ describe('nOS 2.8 Clock, Free Maps, App Store, Physics & Shape Library', () => {
       assert.ok(vars['--nos-ease']?.startsWith('cubic-bezier('));
       assert.match(vars['--nos-spring-ms'] || '', /^\d+ms$/);
     }
+
+    // Prevent double-translate off-screen popover bugs (Tailwind v4 standalone translate + keyframe transform)
+    const cssSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/styles/index.css'), 'utf8');
+    const popoverBlock = cssSrc.match(/@keyframes\s+nos-popover-enter\s*\{[\s\S]*?\n\}/)?.[0] || '';
+    assert.ok(popoverBlock.length > 0);
+    assert.equal(popoverBlock.includes('-50%'), false);
+    const launcherSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/shell/AppLauncher.tsx'), 'utf8');
+    assert.equal(launcherSrc.includes('-translate-x-1/2'), false);
   });
 });
 

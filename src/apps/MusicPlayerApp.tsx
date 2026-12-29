@@ -236,7 +236,7 @@ export const MusicPlayerApp: React.FC<AppRuntimeProps> = ({ args, openApp, notif
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
         {tracks.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-3 text-center text-[var(--nos-muted)]">
             <p>Your Music library is empty.</p>

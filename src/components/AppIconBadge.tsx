@@ -5,6 +5,7 @@ interface AppIconBadgeProps {
   appId: AppId;
   size?: 'xs' | 'sm' | 'md' | 'lg';
   className?: string;
+  fluid?: boolean;
 }
 
 const BADGE_BG: Record<AppId, string> = {
@@ -175,15 +176,17 @@ function renderFilledGlyph(appId: AppId, cls: string) {
   }
 }
 
-export const AppIconBadge: React.FC<AppIconBadgeProps> = ({ appId, size = 'md', className = '' }) => {
+export const AppIconBadge: React.FC<AppIconBadgeProps> = ({ appId, size = 'md', className = '', fluid = false }) => {
   const dim = SIZE_CLASSES[size];
+  const boxCls = fluid ? 'h-[80%] w-[80%] rounded-[28%]' : `${dim.box} ${dim.radius}`;
+  const svgCls = fluid ? 'h-[56%] w-[56%]' : dim.svg;
   return (
     <span
-      className={`inline-flex shrink-0 items-center justify-center text-white shadow-sm ${dim.box} ${dim.radius} ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center text-white shadow-sm ${boxCls} ${className}`}
       style={{ background: BADGE_BG[appId] }}
       aria-hidden="true"
     >
-      {renderFilledGlyph(appId, dim.svg)}
+      {renderFilledGlyph(appId, svgCls)}
     </span>
   );
 };

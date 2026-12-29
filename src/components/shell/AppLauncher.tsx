@@ -86,10 +86,11 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
   const isLightTheme = settings.theme === 'paper';
 
   return (
-    <div
-      onClick={(e) => e.stopPropagation()}
-      className="nos-glass-strong nos-popover-enter nos-no-print fixed bottom-20 left-1/2 z-[70] flex h-[min(78vh,510px)] w-[min(95vw,760px)] -translate-x-1/2 flex-col overflow-hidden rounded-3xl p-4 sm:p-5 shadow-2xl md:grid md:grid-cols-[1fr_258px] md:gap-5"
-    >
+    <div className="nos-no-print pointer-events-none fixed inset-x-0 bottom-20 z-[65] flex justify-center px-3">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="nos-glass-strong nos-popover-enter pointer-events-auto flex max-h-[calc(100dvh-var(--nos-topbar-h)-98px)] h-[min(calc(100dvh-var(--nos-topbar-h)-98px),510px)] w-[min(95vw,760px)] flex-col overflow-hidden rounded-3xl p-4 sm:p-5 shadow-2xl md:grid md:grid-cols-[1fr_258px] md:gap-5"
+      >
       {/* Mobile-only pane switcher so Applications grid and Quick Control never squash each other */}
       <div className="mb-3 flex shrink-0 items-center justify-between gap-2 md:hidden">
         <div className="grid flex-1 grid-cols-2 gap-1 rounded-xl border border-[var(--nos-border)] bg-black/20 p-1">
@@ -211,7 +212,7 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
       <div
         className={`${
           mobileTab === 'control' ? 'flex min-h-0 flex-1 overflow-y-auto overscroll-contain' : 'hidden'
-        } md:flex md:shrink-0 md:overflow-y-auto flex-col justify-between gap-3 text-xs md:border-l md:border-[var(--nos-border)] md:pl-5`}
+        } md:flex md:min-h-0 md:shrink-0 md:overflow-y-auto md:overscroll-contain flex-col justify-between gap-3 pr-0.5 text-xs md:border-l md:border-[var(--nos-border)] md:pl-5`}
       >
         <div>
           <div className="mb-2 flex items-center justify-between">
@@ -418,6 +419,7 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
             </div>
           )}
         </div>
+      </div>
       </div>
     </div>
   );

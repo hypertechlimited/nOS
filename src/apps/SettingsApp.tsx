@@ -20,8 +20,9 @@ import { SPRING_PRESETS, stepSpring, type SpringPresetId } from '../lib/physics'
 import { vfsGetStorageUsage } from '../lib/vfs';
 import { AppIconBadge } from '../components/AppIconBadge';
 import { AVATAR_GRADIENTS, AVATAR_PRESETS, AvatarBadge } from '../components/AvatarBadge';
-import { OsCheckbox, OsSwitch } from '../components/ui/ExpressiveControls';
+import { OsCheckbox, OsSegmented, OsSlider, OsSwitch } from '../components/ui/ExpressiveControls';
 import { VectorWallpaper } from '../components/VectorWallpaper';
+import { createStaticSystemInfo, isStaticMode } from '../lib/staticMode';
 import {
   DEFAULT_LOCALE,
   type AppId,
@@ -64,11 +65,12 @@ const REGION_OPTIONS = [
   { id: 'Asia/Tokyo', label: 'East Asia · Tokyo' },
 ];
 
+const BASE_URL = import.meta.env.BASE_URL || '/';
 const WALLPAPERS = [
   { id: 'orbital', label: 'nOS Orbital Vector', url: 'vector:orbital', isVector: true },
-  { id: 'horizon', label: 'Horizon', url: '/wallpapers/horizon.jpg', isVector: false },
-  { id: 'aurora', label: 'Aurora', url: '/wallpapers/aurora.jpg', isVector: false },
-  { id: 'dune', label: 'Dune', url: '/wallpapers/dune.jpg', isVector: false },
+  { id: 'horizon', label: 'Horizon', url: `${BASE_URL}wallpapers/horizon.jpg`, isVector: false },
+  { id: 'aurora', label: 'Aurora', url: `${BASE_URL}wallpapers/aurora.jpg`, isVector: false },
+  { id: 'dune', label: 'Dune', url: `${BASE_URL}wallpapers/dune.jpg`, isVector: false },
 ];
 
 const THEMES: Array<{ id: ThemeId; name: string; swatch: string; desc: string }> = [
@@ -131,7 +133,13 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
   }, [section]);
 
   useEffect(() => {
-    apiFetch<SystemInfo>('/api/system/info').then(setSysInfo).catch(() => {});
+    if (isStaticMode()) {
+      setSysInfo(createStaticSystemInfo());
+    } else {
+      apiFetch<SystemInfo>('/api/system/info')
+        .then(setSysInfo)
+        .catch(() => setSysInfo(createStaticSystemInfo()));
+    }
     vfsGetStorageUsage().then(setVfsUsage).catch(() => {});
     if (navigator.storage?.estimate) {
       navigator.storage.estimate().then((e) => {
@@ -141,7 +149,7 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
   }, []);
 
   const loadAdminUsers = useCallback(async () => {
-    if (user.role !== 'admin') return;
+    if (user.role !== 'admin' || isStaticMode()) return;
     try {
       const data = await apiFetch<{ users: PublicUser[]; allowRegistration: boolean }>('/api/admin/users');
       setAdminUsers(data.users);
@@ -266,16 +274,16 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
   );
 
   return (
-    <div className="relative flex h-full w-full overflow-hidden">
+    <div className="relative flex h-full min-h-0 w-full overflow-hidden">
       {!isMobile && (
-        <aside className="w-52 shrink-0 border-r border-[var(--nos-border)] bg-black/15">
+        <aside className="min-h-0 w-52 shrink-0 overflow-y-auto overscroll-contain border-r border-[var(--nos-border)] bg-black/15 pb-4">
           {renderNav()}
         </aside>
       )}
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {isMobile && (
-          <div className="flex items-center justify-between border-b border-[var(--nos-border)] px-3 py-2">
+          <div className="flex shrink-0 items-center justify-between border-b border-[var(--nos-border)] px-3 py-2">
             <button type="button" onClick={() => setMobileMenu(true)} className="nos-btn py-1.5 text-xs">
               <Menu className="h-4 w-4" />
               {navItems.find((n) => n.id === section)?.label}
@@ -283,7 +291,7 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
           </div>
         )}
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-6">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5 pb-10 space-y-6">
           {section === 'appearance' && (
             <>
               <div>
@@ -295,13 +303,16 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
                       key={t.id}
                       type="button"
                       onClick={() => updateSettings({ theme: t.id })}
-                      className={`flex items-start gap-3 rounded-2xl border p-3.5 text-left transition-colors ${
+                      className={`nos-card-spring flex items-start gap-3 rounded-2xl border p-3.5 text-left ${
                         settings.theme === t.id
-                          ? 'border-[var(--nos-primary)] bg-[var(--nos-primary)]/15'
-                          : 'border-[var(--nos-border)] bg-white/[0.03] hover:bg-white/8'
+                          ? 'border-[var(--nos-primary)] bg-[var(--nos-primary)]/15 shadow-[0_6px_20px_rgba(var(--nos-glow-rgb),0.16)]'
+                          : 'border-[var(--nos-border)] bg-white/[0.03] hover:border-[var(--nos-border-strong)] hover:bg-white/8'
                       }`}
                     >
-                      <span className="mt-0.5 h-5 w-5 shrink-0 rounded-full" style={{ background: t.swatch }} />
+                      <span
+                        className="mt-0.5 h-5 w-5 shrink-0 rounded-full ring-2 ring-white/15"
+                        style={{ background: t.swatch }}
+                      />
                       <div>
                         <div className="text-xs font-semibold">{t.name}</div>
                         <div className="mt-0.5 text-[11px] text-[var(--nos-muted)]">{t.desc}</div>
@@ -313,19 +324,20 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
 
               <div>
                 <h3 className="text-sm font-semibold">Glass Translucency</h3>
-                <div className="mt-2.5 grid grid-cols-3 gap-2">
-                  {(['clear', 'balanced', 'solid'] as GlassMode[]).map((mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      onClick={() => updateSettings({ glassMode: mode })}
-                      className={`nos-btn capitalize ${
-                        settings.glassMode === mode ? 'nos-btn-primary' : ''
-                      }`}
-                    >
-                      {mode}
-                    </button>
-                  ))}
+                <p className="mt-0.5 text-[11px] text-[var(--nos-muted)]">
+                  Balance surface frosting and backdrop contrast across windows and menus.
+                </p>
+                <div className="mt-2.5">
+                  <OsSegmented<GlassMode>
+                    value={settings.glassMode}
+                    reducedMotion={settings.reducedMotion}
+                    onChange={(mode) => updateSettings({ glassMode: mode })}
+                    options={[
+                      { id: 'clear', label: 'Clear' },
+                      { id: 'balanced', label: 'Balanced' },
+                      { id: 'solid', label: 'Solid' },
+                    ]}
+                  />
                 </div>
               </div>
 
@@ -607,34 +619,33 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
 
               <div>
                 <div className="mb-1.5 flex justify-between text-xs">
-                  <span>Volume</span>
-                  <span className="font-mono-tabular">{Math.round(settings.soundVolume * 100)}%</span>
+                  <span className="font-medium">Volume</span>
+                  <span className="font-mono-tabular text-[var(--nos-muted)]">
+                    {Math.round(settings.soundVolume * 100)}%
+                  </span>
                 </div>
-                <input
-                  type="range"
+                <OsSlider
+                  value={settings.soundVolume}
                   min={0}
                   max={1}
                   step={0.05}
-                  value={settings.soundVolume}
-                  onChange={(e) => updateSettings({ soundVolume: Number(e.target.value) })}
-                  className="w-full"
+                  ariaLabel="System sound volume"
+                  onChange={(v) => updateSettings({ soundVolume: v })}
                 />
               </div>
 
               <div>
                 <div className="mb-2 text-xs font-semibold">Sound Pack</div>
-                <div className="grid grid-cols-3 gap-2">
-                  {(['crystal', 'minimal', 'retro'] as SoundPack[]).map((pack) => (
-                    <button
-                      key={pack}
-                      type="button"
-                      onClick={() => updateSettings({ soundPack: pack })}
-                      className={`nos-btn capitalize ${settings.soundPack === pack ? 'nos-btn-primary' : ''}`}
-                    >
-                      {pack}
-                    </button>
-                  ))}
-                </div>
+                <OsSegmented<SoundPack>
+                  value={settings.soundPack}
+                  reducedMotion={settings.reducedMotion}
+                  onChange={(pack) => updateSettings({ soundPack: pack })}
+                  options={[
+                    { id: 'crystal', label: 'Crystal' },
+                    { id: 'minimal', label: 'Minimal' },
+                    { id: 'retro', label: 'Retro' },
+                  ]}
+                />
               </div>
 
               <div>

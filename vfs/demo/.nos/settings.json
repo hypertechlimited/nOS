@@ -1,10 +1,10 @@
 {
   "settingsVersion": 3,
-  "theme": "liquid",
+  "theme": "paper",
   "glassMode": "balanced",
   "wallpaper": "vector:orbital",
   "soundEnabled": true,
-  "soundVolume": 0.72,
+  "soundVolume": 0.7,
   "soundPack": "crystal",
   "reducedMotion": false,
   "pinnedApps": [
@@ -20,6 +20,7 @@
     "settings"
   ],
   "fluidLighting": true,
+  "physicsPreset": "expressive",
   "avatar": {
     "kind": "preset",
     "value": "orbit"

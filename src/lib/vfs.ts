@@ -1,5 +1,32 @@
 import { apiFetch, ApiError } from './api';
+import { isStaticMode } from './staticMode';
 import type { SnapshotManifest, StorageUsageSummary, TrashEntry, VfsEntry } from '../types/os';
+
+const STATIC_VFS_PREFIX = 'nos.static.vfs.';
+
+function readStaticVfsText(filePath: string): string | null {
+  try {
+    return localStorage.getItem(STATIC_VFS_PREFIX + filePath);
+  } catch {
+    return null;
+  }
+}
+
+function writeStaticVfsText(filePath: string, content: string): void {
+  try {
+    localStorage.setItem(STATIC_VFS_PREFIX + filePath, content);
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function deleteStaticVfsText(filePath: string): void {
+  try {
+    localStorage.removeItem(STATIC_VFS_PREFIX + filePath);
+  } catch {
+    // ignore
+  }
+}
 
 export type StorageScheme = 'home:/' | 'opfs:/' | 'local:/';
 
@@ -173,6 +200,7 @@ export async function vfsList(dirPath: string): Promise<VfsEntry[]> {
   const rel = stripScheme(dirPath);
 
   if (scheme === 'home:/') {
+    if (isStaticMode()) return [];
     const data = await apiFetch<{ entries: VfsEntry[] }>(
       `/api/vfs/list?path=${encodeURIComponent(dirPath)}`
     );
@@ -212,6 +240,20 @@ export async function vfsList(dirPath: string): Promise<VfsEntry[]> {
 export async function vfsStat(targetPath: string): Promise<VfsEntry> {
   const scheme = getScheme(targetPath);
   if (scheme === 'home:/') {
+    if (isStaticMode()) {
+      const text = readStaticVfsText(targetPath);
+      if (text !== null) {
+        return {
+          name: stripScheme(targetPath).split('/').pop() || targetPath,
+          path: targetPath,
+          isDirectory: false,
+          size: text.length,
+          mtime: Date.now(),
+          mime: guessMimeClient(targetPath),
+        };
+      }
+      throw new ApiError('File not found', 404);
+    }
     const data = await apiFetch<{ entry: VfsEntry }>(
       `/api/vfs/stat?path=${encodeURIComponent(targetPath)}`
     );
@@ -261,6 +303,11 @@ export async function vfsStat(targetPath: string): Promise<VfsEntry> {
 export async function vfsReadText(filePath: string): Promise<string> {
   const scheme = getScheme(filePath);
   if (scheme === 'home:/') {
+    if (isStaticMode()) {
+      const stored = readStaticVfsText(filePath);
+      if (stored === null) throw new ApiError('File not found', 404);
+      return stored;
+    }
     const data = await apiFetch<{ content: string }>(
       `/api/vfs/read?path=${encodeURIComponent(filePath)}&format=text`
     );
@@ -320,6 +367,11 @@ export async function vfsReadBuffer(filePath: string): Promise<ArrayBuffer> {
 export async function vfsWriteText(filePath: string, content: string): Promise<void> {
   const scheme = getScheme(filePath);
   if (scheme === 'home:/') {
+    if (isStaticMode()) {
+      writeStaticVfsText(filePath, content);
+      emitVfsChanged(filePath);
+      return;
+    }
     await apiFetch('/api/vfs/write', {
       method: 'POST',
       body: JSON.stringify({ path: filePath, content, encoding: 'utf8' }),
@@ -333,6 +385,11 @@ export async function vfsWriteText(filePath: string, content: string): Promise<v
 export async function vfsWriteBuffer(filePath: string, buffer: ArrayBuffer): Promise<void> {
   const scheme = getScheme(filePath);
   if (scheme === 'home:/') {
+    if (isStaticMode()) {
+      writeStaticVfsText(filePath, new TextDecoder().decode(buffer));
+      emitVfsChanged(filePath);
+      return;
+    }
     const b64 = await arrayBufferToBase64(buffer);
     await apiFetch('/api/vfs/write', {
       method: 'POST',
@@ -357,6 +414,10 @@ export async function vfsWriteBuffer(filePath: string, buffer: ArrayBuffer): Pro
 export async function vfsMkdir(dirPath: string): Promise<void> {
   const scheme = getScheme(dirPath);
   if (scheme === 'home:/') {
+    if (isStaticMode()) {
+      emitVfsChanged(dirPath);
+      return;
+    }
     await apiFetch('/api/vfs/mkdir', {
       method: 'POST',
       body: JSON.stringify({ path: dirPath }),
@@ -372,6 +433,11 @@ export async function vfsMkdir(dirPath: string): Promise<void> {
 export async function vfsDelete(targetPath: string): Promise<void> {
   const scheme = getScheme(targetPath);
   if (scheme === 'home:/') {
+    if (isStaticMode()) {
+      deleteStaticVfsText(targetPath);
+      emitVfsChanged(targetPath);
+      return;
+    }
     await apiFetch(`/api/vfs/delete?path=${encodeURIComponent(targetPath)}`, {
       method: 'DELETE',
     });
@@ -441,6 +507,7 @@ export async function vfsRename(fromPath: string, toPath: string): Promise<void>
 
 export async function vfsSearch(baseDir: string, query: string, limit = 60): Promise<VfsEntry[]> {
   if (getScheme(baseDir) === 'home:/') {
+    if (isStaticMode()) return [];
     const data = await apiFetch<{ entries: VfsEntry[] }>(
       `/api/vfs/search?path=${encodeURIComponent(baseDir)}&q=${encodeURIComponent(query)}&limit=${limit}`
     );
@@ -471,10 +538,14 @@ export async function vfsSearch(baseDir: string, query: string, limit = 60): Pro
 }
 
 export async function vfsGetStorageUsage(): Promise<StorageUsageSummary> {
+  if (isStaticMode()) {
+    return { totalBytes: 0, fileCount: 0, dirCount: 0, breakdown: [] };
+  }
   return apiFetch<StorageUsageSummary>('/api/vfs/usage');
 }
 
 export async function vfsListTrash(): Promise<TrashEntry[]> {
+  if (isStaticMode()) return [];
   const data = await apiFetch<{ items: TrashEntry[] }>('/api/vfs/trash');
   return data.items;
 }
@@ -578,6 +649,7 @@ export function base64ToArrayBuffer(b64: string): ArrayBuffer {
 }
 
 export async function listServerSnapshots(): Promise<SnapshotManifest[]> {
+  if (isStaticMode()) return [];
   const data = await apiFetch<{ snapshots: SnapshotManifest[] }>('/api/vfs/snapshots');
   return data.snapshots;
 }

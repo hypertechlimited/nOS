@@ -223,7 +223,7 @@ export const GmailApp: React.FC<AppRuntimeProps> = ({ args, openApp, notify, pla
       </aside>
 
       {/* Main Composer + Quick Search */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto p-4 space-y-4">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--nos-border)] bg-white/[0.03] px-3 py-2">
           <div className="flex items-center gap-2 text-[11px] text-[var(--nos-muted)]">
             <Mail className="h-4 w-4 text-[var(--nos-primary)]" />

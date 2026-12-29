@@ -1,0 +1,345 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Clipboard,
+  Download,
+  Keyboard,
+  Layers,
+  LayoutGrid,
+  Moon,
+  RotateCcw,
+  Settings,
+  Sparkles,
+  Sun,
+  Volume2,
+  VolumeX,
+  Wifi,
+  WifiOff,
+  Zap,
+} from 'lucide-react';
+import { SPRING_PRESETS, type SpringPresetId } from '../../lib/physics';
+import { platformHal } from '../../services/hal';
+import type { AppId, GlassMode, UserSettings, WindowLaunchArgs } from '../../types/os';
+import { OsSlider, OsSwitch } from '../ui/ExpressiveControls';
+
+interface ControlCenterProps {
+  open: boolean;
+  online: boolean;
+  settings: UserSettings;
+  installPrompt: any;
+  onUpdateSettings: (patch: Partial<UserSettings>) => Promise<void>;
+  onOpenClipboard: () => void;
+  onOpenShortcuts: () => void;
+  onTriggerInstall: () => void;
+  onTileWindows: () => void;
+  onResetAllBounds: () => void;
+  onOpenApp: (appId: AppId, args?: WindowLaunchArgs) => void;
+  onClose: () => void;
+}
+
+const GLASS_MODES: GlassMode[] = ['clear', 'balanced', 'solid'];
+
+export const ControlCenter: React.FC<ControlCenterProps> = ({
+  open,
+  online,
+  settings,
+  installPrompt,
+  onUpdateSettings,
+  onOpenClipboard,
+  onOpenShortcuts,
+  onTriggerInstall,
+  onTileWindows,
+  onResetAllBounds,
+  onOpenApp,
+  onClose,
+}) => {
+  const [wakeLockActive, setWakeLockActive] = useState(() => platformHal.power.isWakeLockActive());
+
+  useEffect(() => {
+    setWakeLockActive(platformHal.power.isWakeLockActive());
+    return platformHal.subscribe(() => setWakeLockActive(platformHal.power.isWakeLockActive()));
+  }, [open]);
+
+  if (!open) return null;
+
+  const isLightTheme = settings.theme === 'paper';
+  const wakeSupported = platformHal.power.isWakeLockSupported();
+  const activePhysics: SpringPresetId = settings.physicsPreset || 'expressive';
+
+  const toggleWakeLock = async () => {
+    if (!wakeSupported) return;
+    const next = await platformHal.power.setWakeLock(!wakeLockActive);
+    setWakeLockActive(next);
+  };
+
+  return (
+    <div
+      onClick={(e) => e.stopPropagation()}
+      role="dialog"
+      aria-label="Quick Settings Control Center"
+      className="nos-glass-strong nos-panel-enter absolute right-0 top-9 z-[76] max-h-[calc(100vh-56px)] w-[312px] max-w-[92vw] overflow-y-auto overscroll-contain rounded-2xl p-3 text-xs shadow-2xl"
+    >
+      <div className="mb-2.5 flex items-center justify-between px-0.5">
+        <span className="text-[11px] font-semibold tracking-tight text-[var(--nos-text)]">
+          Quick Settings
+        </span>
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            onOpenApp('settings');
+          }}
+          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-medium text-[var(--nos-muted)] transition-colors hover:bg-white/10 hover:text-[var(--nos-text)]"
+        >
+          <Settings className="h-3 w-3" />
+          All Settings
+        </button>
+      </div>
+
+      {/* Primary Quick Toggles Grid */}
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => void onUpdateSettings({ soundEnabled: !settings.soundEnabled })}
+          aria-pressed={settings.soundEnabled}
+          className={`group flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition-[transform,background-color,border-color] duration-[var(--nos-spring-ms)] ease-[var(--nos-ease)] active:scale-95 ${
+            settings.soundEnabled
+              ? 'border-[var(--nos-primary)]/45 bg-[var(--nos-primary)]/16'
+              : 'border-[var(--nos-border)] bg-white/[0.03] hover:bg-white/[0.08]'
+          }`}
+        >
+          <span
+            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-transform duration-150 group-hover:scale-105 ${
+              settings.soundEnabled ? 'bg-[var(--nos-primary)] text-[#06101f]' : 'bg-white/10 text-[var(--nos-muted)]'
+            }`}
+          >
+            {settings.soundEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+          </span>
+          <span className="min-w-0">
+            <span className="block truncate text-[11px] font-semibold">Sound</span>
+            <span className="block truncate text-[10px] text-[var(--nos-muted)]">
+              {settings.soundEnabled ? `${Math.round(settings.soundVolume * 100)}%` : 'Muted'}
+            </span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void onUpdateSettings({ theme: isLightTheme ? 'liquid' : 'paper' })}
+          aria-pressed={isLightTheme}
+          className={`group flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition-[transform,background-color,border-color] duration-[var(--nos-spring-ms)] ease-[var(--nos-ease)] active:scale-95 ${
+            isLightTheme
+              ? 'border-[var(--nos-primary)]/45 bg-[var(--nos-primary)]/16'
+              : 'border-[var(--nos-border)] bg-white/[0.03] hover:bg-white/[0.08]'
+          }`}
+        >
+          <span
+            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-transform duration-150 group-hover:scale-105 ${
+              isLightTheme ? 'bg-[var(--nos-primary)] text-[#06101f]' : 'bg-white/10 text-[var(--nos-primary)]'
+            }`}
+          >
+            {isLightTheme ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+          </span>
+          <span className="min-w-0">
+            <span className="block truncate text-[11px] font-semibold">Appearance</span>
+            <span className="block truncate text-[10px] text-[var(--nos-muted)]">
+              {isLightTheme ? 'Paper Light' : 'Liquid Dark'}
+            </span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void toggleWakeLock()}
+          disabled={!wakeSupported}
+          aria-pressed={wakeLockActive}
+          className={`group flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition-[transform,background-color,border-color] duration-[var(--nos-spring-ms)] ease-[var(--nos-ease)] active:scale-95 disabled:opacity-50 ${
+            wakeLockActive
+              ? 'border-emerald-400/45 bg-emerald-500/15'
+              : 'border-[var(--nos-border)] bg-white/[0.03] hover:bg-white/[0.08]'
+          }`}
+        >
+          <span
+            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
+              wakeLockActive ? 'bg-emerald-400 text-[#051a12]' : 'bg-white/10 text-[var(--nos-muted)]'
+            }`}
+          >
+            <Zap className="h-3.5 w-3.5" />
+          </span>
+          <span className="min-w-0">
+            <span className="block truncate text-[11px] font-semibold">Wake Lock</span>
+            <span className="block truncate text-[10px] text-[var(--nos-muted)]">
+              {wakeSupported ? (wakeLockActive ? 'Stay Awake' : 'Auto Sleep') : 'Unavailable'}
+            </span>
+          </span>
+        </button>
+
+        <div className="flex items-center gap-2.5 rounded-xl border border-[var(--nos-border)] bg-white/[0.03] p-2.5">
+          <span
+            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
+              online ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-400'
+            }`}
+          >
+            {online ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
+          </span>
+          <span className="min-w-0">
+            <span className="block truncate text-[11px] font-semibold">Network</span>
+            <span className="block truncate text-[10px] text-[var(--nos-muted)]">
+              {online ? 'Connected' : 'Offline Mode'}
+            </span>
+          </span>
+        </div>
+      </div>
+
+      {/* Sound Volume Slider */}
+      <div className="mt-2.5 rounded-xl border border-[var(--nos-border)] bg-white/[0.03] p-2.5">
+        <div className="mb-1.5 flex items-center justify-between text-[10px]">
+          <span className="font-semibold text-[var(--nos-text)]">System Volume</span>
+          <span className="font-mono-tabular text-[var(--nos-muted)]">
+            {settings.soundEnabled ? `${Math.round(settings.soundVolume * 100)}%` : 'Muted'}
+          </span>
+        </div>
+        <OsSlider
+          min={0}
+          max={1}
+          step={0.05}
+          value={settings.soundEnabled ? settings.soundVolume : 0}
+          onChange={(val) => void onUpdateSettings({ soundVolume: val, soundEnabled: val > 0 })}
+          ariaLabel="System Volume"
+        />
+      </div>
+
+      {/* Glass Depth Segmented Control */}
+      <div className="mt-2.5 rounded-xl border border-[var(--nos-border)] bg-white/[0.03] p-2.5">
+        <div className="mb-2 flex items-center gap-1.5 text-[10px] font-semibold text-[var(--nos-text)]">
+          <Layers className="h-3 w-3 text-[var(--nos-primary)]" />
+          Glass Depth
+        </div>
+        <div className="grid grid-cols-3 gap-1 rounded-lg bg-black/20 p-0.5">
+          {GLASS_MODES.map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => void onUpdateSettings({ glassMode: mode })}
+              className={`rounded-md py-1 text-[10px] font-medium capitalize transition-[transform,background-color,color] duration-[var(--nos-spring-ms)] ease-[var(--nos-ease)] active:scale-95 ${
+                settings.glassMode === mode
+                  ? 'bg-[var(--nos-primary)] text-[#06101f] font-semibold shadow-sm'
+                  : 'text-[var(--nos-muted)] hover:text-[var(--nos-text)]'
+              }`}
+            >
+              {mode}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Motion Expression Preset */}
+      <div className="mt-2.5 rounded-xl border border-[var(--nos-border)] bg-white/[0.03] p-2.5 space-y-2">
+        <div className="flex items-center justify-between text-[10px]">
+          <span className="flex items-center gap-1.5 font-semibold text-[var(--nos-text)]">
+            <Sparkles className="h-3 w-3 text-[var(--nos-primary)]" />
+            Motion Feel
+          </span>
+          <span className="text-[var(--nos-muted)]">{SPRING_PRESETS[activePhysics].label}</span>
+        </div>
+        <div className="grid grid-cols-4 gap-1 rounded-lg bg-black/20 p-0.5">
+          {(Object.keys(SPRING_PRESETS) as SpringPresetId[]).map((pid) => (
+            <button
+              key={pid}
+              type="button"
+              onClick={() => void onUpdateSettings({ physicsPreset: pid })}
+              className={`rounded-md py-1 text-[10px] font-medium transition-[transform,background-color,color] duration-150 active:scale-95 ${
+                activePhysics === pid
+                  ? 'bg-[var(--nos-primary)] text-[#06101f] font-semibold'
+                  : 'text-[var(--nos-muted)] hover:text-[var(--nos-text)]'
+              }`}
+            >
+              {SPRING_PRESETS[pid].label}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center justify-between gap-2 pt-0.5">
+          <span className="text-[10px] text-[var(--nos-muted)]">Fluid Lighting</span>
+          <OsSwitch
+            size="sm"
+            checked={settings.fluidLighting}
+            reducedMotion={settings.reducedMotion}
+            ariaLabel="Toggle fluid lighting"
+            onChange={(next) => void onUpdateSettings({ fluidLighting: next })}
+          />
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10px] text-[var(--nos-muted)]">Reduced Motion</span>
+          <OsSwitch
+            size="sm"
+            checked={settings.reducedMotion}
+            reducedMotion={settings.reducedMotion}
+            ariaLabel="Toggle reduced motion"
+            onChange={(next) => void onUpdateSettings({ reducedMotion: next })}
+          />
+        </div>
+      </div>
+
+      {/* Grouped Utility Actions */}
+      <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            onOpenClipboard();
+          }}
+          className="nos-btn justify-start py-1.5 px-2.5 text-[10px]"
+        >
+          <Clipboard className="h-3 w-3 text-[var(--nos-primary)]" />
+          Clipboard
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            onOpenShortcuts();
+          }}
+          className="nos-btn justify-start py-1.5 px-2.5 text-[10px]"
+        >
+          <Keyboard className="h-3 w-3 text-[var(--nos-primary)]" />
+          Shortcuts
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            onTileWindows();
+          }}
+          className="nos-btn justify-start py-1.5 px-2.5 text-[10px]"
+        >
+          <LayoutGrid className="h-3 w-3 text-[var(--nos-primary)]" />
+          Tile Windows
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            onResetAllBounds();
+          }}
+          className="nos-btn justify-start py-1.5 px-2.5 text-[10px]"
+        >
+          <RotateCcw className="h-3 w-3 text-[var(--nos-primary)]" />
+          Reset Layout
+        </button>
+      </div>
+
+      {installPrompt && (
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            onTriggerInstall();
+          }}
+          className="nos-btn nos-btn-primary mt-2 w-full py-1.5 text-[11px]"
+        >
+          <Download className="h-3.5 w-3.5" />
+          Install nOS Desktop App
+        </button>
+      )}
+    </div>
+  );
+};

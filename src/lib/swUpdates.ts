@@ -59,8 +59,10 @@ export function initServiceWorkerUpdates(): void {
   });
 
   window.addEventListener('load', () => {
+    const base = import.meta.env.BASE_URL || '/';
+    const swUrl = `${base}sw.js`;
     navigator.serviceWorker
-      .register('/sw.js', { scope: '/' })
+      .register(swUrl, { scope: base })
       .then((reg) => {
         if (reg.active) queryWorkerVersion(reg.active);
         if (reg.waiting && navigator.serviceWorker.controller) {

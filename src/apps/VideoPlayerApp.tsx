@@ -641,7 +641,7 @@ export const VideoPlayerApp: React.FC<AppRuntimeProps> = ({
       />
 
       {/* Main Theater Viewport */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* Top Bar */}
         <div className="flex items-center justify-between gap-2 border-b border-[var(--nos-border)] bg-white/[0.03] px-3 py-2">
           <div className="flex min-w-0 items-center gap-2">
@@ -1108,7 +1108,7 @@ export const VideoPlayerApp: React.FC<AppRuntimeProps> = ({
                     <RefreshCw className="h-3 w-3" />
                   </button>
                 </div>
-                <div className="flex-1 overflow-y-auto p-2 space-y-1">
+                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 space-y-1">
                   {videos.length === 0 ? (
                     <p className="px-2 py-4 text-center text-[11px] leading-relaxed text-[var(--nos-muted)]">
                       No MP4 or WebM videos found yet. Import or drop one here.
@@ -1165,7 +1165,7 @@ export const VideoPlayerApp: React.FC<AppRuntimeProps> = ({
                   </button>
                 </form>
 
-                <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
+                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 space-y-1.5">
                   {currentBookmarks.length === 0 ? (
                     <p className="px-2 py-6 text-center text-[11px] leading-relaxed text-[var(--nos-muted)]">
                       Press <kbd className="font-mono-tabular text-white">B</kbd> or click Bookmark to jump cleanly between key moments.
@@ -1288,7 +1288,7 @@ export const VideoPlayerApp: React.FC<AppRuntimeProps> = ({
                   )}
                 </div>
 
-                <div className="flex-1 overflow-y-auto p-2 space-y-1">
+                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 space-y-1">
                   {subtitles.length === 0 ? (
                     <p className="px-2 py-6 text-center text-[11px] leading-relaxed text-[var(--nos-muted)]">
                       Load any external <span className="font-mono-tabular text-white">.srt</span> or{' '}

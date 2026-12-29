@@ -46,6 +46,7 @@ import { DesktopGrid } from './shell/DesktopGrid';
 import { Dock } from './shell/Dock';
 import { ShortcutsModal } from './shell/ShortcutsModal';
 import { TopBar } from './shell/TopBar';
+import { type MacMenuId } from './shell/MacMenuBar';
 import { WindowSwitcher } from './shell/WindowSwitcher';
 
 interface DesktopShellProps {
@@ -79,6 +80,9 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [clockOpen, setClockOpen] = useState(false);
+  const [controlOpen, setControlOpen] = useState(false);
+  const [activeMenu, setActiveMenu] = useState<MacMenuId>(null);
+  const [aboutOpen, setAboutOpen] = useState(false);
   const [clipboardOpen, setClipboardOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [iosGuideOpen, setIosGuideOpen] = useState(false);
@@ -172,6 +176,8 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
     setUserMenuOpen(false);
     setNotifOpen(false);
     setClockOpen(false);
+    setControlOpen(false);
+    setActiveMenu(null);
     setDockMenu(null);
     setAppMenu(null);
     setDesktopMenu(null);
@@ -322,8 +328,19 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        setLauncherOpen(false);
+        setControlOpen(false);
+        setActiveMenu(null);
+        setNotifOpen(false);
+        setClockOpen(false);
+        setUserMenuOpen(false);
         setPaletteOpen((v) => !v);
         setPaletteQuery('');
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === ',') {
+        e.preventDefault();
+        openApp('settings');
         return;
       }
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'v') {
@@ -371,6 +388,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
         closeOverlays();
         setClipboardOpen(false);
         setShortcutsOpen(false);
+        setAboutOpen(false);
         setIosGuideOpen(false);
         setSwitcherState({ open: false, order: [], index: 0 });
         return;
@@ -594,6 +612,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
         user={user}
         settings={settings}
         systemInfo={systemInfo}
+        online={online}
         isMobile={isMobile}
         focusedWindow={wm.focusedWindow}
         clock={clock}
@@ -603,24 +622,35 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
         notifOpen={notifOpen}
         userMenuOpen={userMenuOpen}
         clockOpen={clockOpen}
+        controlOpen={controlOpen}
+        activeMenu={activeMenu}
+        onSelectMenu={(menu) => {
+          if (menu) {
+            closeOverlays();
+            setActiveMenu(menu);
+          } else {
+            setActiveMenu(null);
+          }
+        }}
+        onToggleControl={() => {
+          const next = !controlOpen;
+          closeOverlays();
+          setControlOpen(next);
+        }}
         onToggleNotif={() => {
-          setNotifOpen((v) => !v);
-          setUserMenuOpen(false);
-          setLauncherOpen(false);
-          setClockOpen(false);
-          setDockMenu(null);
+          const next = !notifOpen;
+          closeOverlays();
+          setNotifOpen(next);
         }}
         onToggleUserMenu={() => {
-          setUserMenuOpen((v) => !v);
-          setLauncherOpen(false);
-          setNotifOpen(false);
-          setClockOpen(false);
+          const next = !userMenuOpen;
+          closeOverlays();
+          setUserMenuOpen(next);
         }}
         onToggleClock={() => {
-          setClockOpen((v) => !v);
-          setNotifOpen(false);
-          setUserMenuOpen(false);
-          setLauncherOpen(false);
+          const next = !clockOpen;
+          closeOverlays();
+          setClockOpen(next);
         }}
         onOpenPalette={() => {
           closeOverlays();
@@ -636,11 +666,22 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
           setShortcutsOpen(true);
         }}
         onTriggerInstall={triggerInstall}
-        onToggleSound={() => void updateSettings({ soundEnabled: !settings.soundEnabled })}
+        onNewDesktopFile={openDesktopFileModal}
+        onNewDesktopFolder={openDesktopFolderModal}
+        onTileWindows={wm.tileVisibleWindows}
+        onResetAllBounds={wm.resetAllBounds}
+        onSnapWindow={wm.snapWindow}
         onMinimizeWindow={wm.minimizeWindow}
+        onToggleMaximize={wm.toggleMaximize}
+        onCloseWindow={wm.closeWindow}
         onOpenApp={openApp}
         onUpdateSettings={applyThemeSettings}
         onSetNotifications={setNotifications}
+        onOpenAbout={() => {
+          closeOverlays();
+          setAboutOpen(true);
+        }}
+        onNotify={notify}
         onSignOut={async () => {
           setUserMenuOpen(false);
           await onSignOut();
@@ -766,14 +807,13 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
         settings={settings}
         dockMenu={dockMenu}
         onToggleLauncher={() => {
-          setLauncherOpen((v) => !v);
-          setDockMenu(null);
-          setAppMenu(null);
+          const next = !launcherOpen;
+          closeOverlays();
+          setLauncherOpen(next);
         }}
         onOpenApp={openApp}
         onSetDockMenu={(menu) => {
-          setAppMenu(null);
-          setDesktopMenu(null);
+          closeOverlays();
           setDockMenu(menu);
         }}
         onCloseAllOfApp={(appId) => {
@@ -840,6 +880,70 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
       />
 
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+
+      {aboutOpen && (
+        <div
+          className="nos-no-print fixed inset-0 z-[100] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+          onClick={() => setAboutOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="About nOS"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="nos-glass-strong nos-panel-enter w-full max-w-sm rounded-3xl p-6 text-center shadow-2xl"
+          >
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--nos-primary)] text-[#06101f] shadow-lg">
+              <svg viewBox="0 0 24 24" className="h-8 w-8" aria-hidden="true">
+                <path
+                  d="M6.5 17.5v-11l11 11v-11"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </div>
+            <h2 className="mt-3 text-lg font-semibold tracking-tight">nOS Desktop</h2>
+            <p className="font-mono-tabular mt-0.5 text-[11px] text-[var(--nos-muted)]">
+              Version {systemInfo?.version || '2.9.0'} · {systemInfo?.nodeVersion || 'Web Runtime'}
+            </p>
+            <p className="mt-3 text-xs leading-relaxed text-[var(--nos-muted)]">
+              Adaptive glass desktop operating system with free OpenStreetMap 3D &amp; Satellite maps, macOS-style menu bar, expressive spring physics, and offline-ready PWA shell.
+            </p>
+            <div className="mt-4 grid grid-cols-2 gap-2 text-left text-[11px]">
+              <div className="rounded-xl border border-[var(--nos-border)] bg-white/[0.03] px-3 py-2">
+                <div className="text-[10px] text-[var(--nos-muted)]">Theme</div>
+                <div className="font-medium capitalize">{settings.theme} · {settings.glassMode}</div>
+              </div>
+              <div className="rounded-xl border border-[var(--nos-border)] bg-white/[0.03] px-3 py-2">
+                <div className="text-[10px] text-[var(--nos-muted)]">Motion</div>
+                <div className="font-medium capitalize">{settings.reducedMotion ? 'Reduced' : settings.physicsPreset || 'Expressive'}</div>
+              </div>
+            </div>
+            <div className="mt-4 flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setAboutOpen(false);
+                  openApp('settings', { tab: 'runtime' });
+                }}
+                className="nos-btn flex-1 text-xs"
+              >
+                System Info
+              </button>
+              <button
+                type="button"
+                onClick={() => setAboutOpen(false)}
+                className="nos-btn nos-btn-primary flex-1 text-xs"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {globalDropActive && (
         <div className="pointer-events-none fixed inset-0 z-[110] flex items-center justify-center bg-[#060a14]/75 backdrop-blur-md">
