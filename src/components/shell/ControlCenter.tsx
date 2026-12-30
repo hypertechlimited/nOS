@@ -6,11 +6,17 @@ import {
   Layers,
   LayoutGrid,
   Moon,
+  Music2,
+  Pause,
+  Play,
   RotateCcw,
   RotateCw,
   Settings,
+  SkipBack,
+  SkipForward,
   Sparkles,
   Sun,
+  Video,
   Volume2,
   VolumeX,
   Wifi,
@@ -19,6 +25,7 @@ import {
 } from 'lucide-react';
 import { SPRING_PRESETS, type SpringPresetId } from '../../lib/physics';
 import { platformHal } from '../../services/hal';
+import { nowPlayingService } from '../../services/nowPlayingService';
 import type { AppId, GlassMode, UserSettings, WindowLaunchArgs } from '../../types/os';
 import { OsSlider, OsSwitch } from '../ui/ExpressiveControls';
 
@@ -58,6 +65,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
   onClose,
 }) => {
   const [wakeLockActive, setWakeLockActive] = useState(() => platformHal.power.isWakeLockActive());
+  const [nowPlaying, setNowPlaying] = useState(() => nowPlayingService.getSnapshot());
   const [isLandscape, setIsLandscape] = useState<boolean>(() => {
     if (typeof window === 'undefined') return true;
     return window.matchMedia?.('(orientation: landscape)').matches ?? window.innerWidth >= window.innerHeight;
@@ -65,7 +73,12 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
 
   useEffect(() => {
     setWakeLockActive(platformHal.power.isWakeLockActive());
-    return platformHal.subscribe(() => setWakeLockActive(platformHal.power.isWakeLockActive()));
+    const u1 = platformHal.subscribe(() => setWakeLockActive(platformHal.power.isWakeLockActive()));
+    const u2 = nowPlayingService.subscribe(() => setNowPlaying(nowPlayingService.getSnapshot()));
+    return () => {
+      u1();
+      u2();
+    };
   }, [open]);
 
   useEffect(() => {
@@ -275,6 +288,75 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
           </span>
         </div>
       </div>
+
+      {/* Live Now Playing Widget */}
+      {nowPlaying.active && (
+        <div className="mt-2.5 rounded-xl border border-[var(--nos-border)] bg-white/[0.04] p-2.5">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenApp(nowPlaying.source, nowPlaying.path ? { path: nowPlaying.path } : undefined);
+              }}
+              className="flex min-w-0 flex-1 items-center gap-2 text-left"
+              title="Focus media player"
+            >
+              <span
+                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                  nowPlaying.source === 'music' ? 'bg-rose-500/20 text-rose-300' : 'bg-violet-500/20 text-violet-300'
+                }`}
+              >
+                {nowPlaying.source === 'music' ? <Music2 className="h-4 w-4" /> : <Video className="h-4 w-4" />}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[11px] font-semibold text-[var(--nos-text)]">
+                  {nowPlaying.title}
+                </span>
+                <span className="block truncate text-[10px] text-[var(--nos-muted)]">
+                  {nowPlaying.source === 'music' ? 'Music Player' : 'Video Player'} · {nowPlaying.playing ? 'Playing' : 'Paused'}
+                </span>
+              </span>
+            </button>
+            <div className="flex shrink-0 items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => nowPlayingService.prev()}
+                className="rounded-lg p-1 text-[var(--nos-muted)] hover:bg-white/10 hover:text-[var(--nos-text)]"
+                aria-label="Previous track"
+              >
+                <SkipBack className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => nowPlayingService.togglePlay()}
+                className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--nos-primary)] text-[#06101f] transition-transform active:scale-95"
+                aria-label={nowPlaying.playing ? 'Pause' : 'Play'}
+              >
+                {nowPlaying.playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => nowPlayingService.next()}
+                className="rounded-lg p-1 text-[var(--nos-muted)] hover:bg-white/10 hover:text-[var(--nos-text)]"
+                aria-label="Next track"
+              >
+                <SkipForward className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+          {nowPlaying.duration > 0 && (
+            <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/12">
+              <div
+                className="h-full rounded-full bg-[var(--nos-primary)] transition-[width] duration-150"
+                style={{
+                  width: `${Math.max(2, Math.min(100, (nowPlaying.currentTime / nowPlaying.duration) * 100))}%`,
+                }}
+              />
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Sound Volume Slider */}
       <div className="mt-2.5 rounded-xl border border-[var(--nos-border)] bg-white/[0.03] p-2.5">

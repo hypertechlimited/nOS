@@ -1246,3 +1246,320 @@ describe('nOS 2.9 Blur Controls, Kernel Event Log, Realtime Hub & Remote Access'
   });
 });
 
+import {
+  buildAudioExportPath,
+  buildBookmarksExportPath,
+  buildSnapshotPath,
+  buildSubtitleSavePath,
+  buildVideoFilterCss,
+  buildVideoTransformCss,
+  computeAspectRatioLabel,
+  computeContactSheetLayout,
+  computeSampleTimestamps,
+  DEFAULT_VIDEO_ADJUSTMENTS,
+  encodePcmToMp3,
+  floatToInt16Pcm,
+  formatStampForFilename,
+  hasActiveVideoAdjustments,
+  normalizeAudioChannels,
+  normalizeLoopRange,
+  sanitizeMediaBasename,
+  serializeBookmarksMarkdown,
+  serializeCuesToSrt,
+  serializeCuesToVtt,
+  sliceChannelRange,
+  stepFrameTime,
+} from '../src/lib/videoExport.ts';
+
+describe('nOS 3.0 Video Studio Media Exports & MP3 Encoding', () => {
+  it('builds sanitized VFS output paths under home:/Music/, home:/Pictures/, home:/Documents/ and home:/Videos/', () => {
+    assert.equal(sanitizeMediaBasename('home:/Videos/My Holiday Clip (4K)!!.mp4'), 'My-Holiday-Clip-4K');
+    assert.equal(sanitizeMediaBasename('   .mp4'), 'video');
+    assert.equal(formatStampForFilename(65), '01-05');
+    assert.equal(formatStampForFilename(3723), '01-02-03');
+
+    assert.equal(
+      buildSnapshotPath('home:/Videos/Demo Reel.mp4', 12.8, 'png'),
+      'home:/Pictures/Demo-Reel-00-12.png'
+    );
+    assert.equal(
+      buildSnapshotPath('home:/Videos/Demo Reel.mp4', 90, 'png', 'sheet'),
+      'home:/Pictures/Demo-Reel-sheet-01-30.png'
+    );
+    assert.equal(buildSnapshotPath('home:/Videos/clip.webm', 5, 'webp'), 'home:/Pictures/clip-00-05.webp');
+    assert.equal(buildAudioExportPath('home:/Videos/Session Live.mp4'), 'home:/Music/Session-Live.mp3');
+    assert.equal(
+      buildAudioExportPath('home:/Videos/Session Live.mp4', { startSec: 10, endSec: 25 }),
+      'home:/Music/Session-Live-00-10_to_00-25.mp3'
+    );
+    assert.equal(buildBookmarksExportPath('home:/Videos/clip.mp4', 'md'), 'home:/Documents/clip-bookmarks.md');
+    assert.equal(buildSubtitleSavePath('home:/Videos/clip.mp4', 'vtt'), 'home:/Videos/clip.vtt');
+  });
+
+  it('clamps PCM Float32 samples to Int16, slices ranges, downmixes surround, and encodes valid MP3 bytes', async () => {
+    const pcm = floatToInt16Pcm(new Float32Array([-2, -1, 0, 0.5, 1, 2, Number.NaN]));
+    assert.equal(pcm[0], -32768);
+    assert.equal(pcm[1], -32768);
+    assert.equal(pcm[2], 0);
+    assert.ok(pcm[3] > 16380 && pcm[3] < 16390);
+    assert.equal(pcm[4], 32767);
+    assert.equal(pcm[5], 32767);
+    assert.equal(pcm[6], 0);
+
+    const sampleRate = 44100;
+    const tone = new Float32Array(sampleRate / 2); // 0.5s 440Hz sine
+    for (let i = 0; i < tone.length; i += 1) {
+      tone[i] = Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 0.4;
+    }
+
+    const sliced = sliceChannelRange(tone, sampleRate, 0.1, 0.3);
+    assert.ok(sliced.length >= 8800 && sliced.length <= 8850);
+
+    const downmixed = normalizeAudioChannels([tone, tone, tone, tone]);
+    assert.equal(downmixed.length, 2);
+    assert.equal(downmixed[0].length, tone.length);
+
+    const mp3 = await encodePcmToMp3([tone, tone], sampleRate, { bitrate: 128 });
+    assert.ok(mp3.byteLength > 1000, `Expected real MP3 output, got ${mp3.byteLength} bytes`);
+    // Valid MP3 starts with MPEG frame sync (0xFF 0xE0+) or ID3 tag
+    const isFrameSync = mp3[0] === 0xff && (mp3[1] & 0xe0) === 0xe0;
+    const isId3 = mp3[0] === 0x49 && mp3[1] === 0x44 && mp3[2] === 0x33;
+    assert.ok(isFrameSync || isId3, `Unexpected MP3 header bytes: ${mp3[0]}, ${mp3[1]}, ${mp3[2]}`);
+
+    // Cancelled signal aborts cleanly
+    const abort = new AbortController();
+    abort.abort();
+    await assert.rejects(() => encodePcmToMp3([tone], sampleRate, { signal: abort.signal }), /cancelled/i);
+  });
+
+  it('builds live filter/transform CSS, frame steps, A–B ranges, aspect labels, and contact-sheet layouts', () => {
+    assert.equal(hasActiveVideoAdjustments(DEFAULT_VIDEO_ADJUSTMENTS), false);
+    assert.equal(buildVideoFilterCss(DEFAULT_VIDEO_ADJUSTMENTS), 'none');
+    assert.equal(buildVideoTransformCss(DEFAULT_VIDEO_ADJUSTMENTS), 'none');
+
+    const edited = { ...DEFAULT_VIDEO_ADJUSTMENTS, brightness: 1.2, grayscale: true, flipX: true, rotation: 90 as const };
+    assert.equal(hasActiveVideoAdjustments(edited), true);
+    assert.equal(buildVideoFilterCss(edited), 'brightness(1.20) grayscale(1)');
+    assert.equal(buildVideoTransformCss(edited), 'rotate(90deg) scale(-1, 1)');
+
+    assert.equal(stepFrameTime(0, 10, -1, 30), 0);
+    assert.ok(Math.abs(stepFrameTime(1, 10, 1, 30) - 1.033) < 0.002);
+    assert.equal(stepFrameTime(10, 10, 1, 30), 10);
+
+    assert.equal(normalizeLoopRange(5, 5.1, 20), null); // too short
+    assert.deepEqual(normalizeLoopRange(12, 4, 20), { startSec: 4, endSec: 12 }); // swaps A/B cleanly
+
+    assert.equal(computeAspectRatioLabel(1920, 1080), '16:9');
+    assert.equal(computeAspectRatioLabel(1080, 1920), '9:16');
+    assert.equal(computeAspectRatioLabel(640, 480), '4:3');
+
+    const stamps = computeSampleTimestamps(100, 9);
+    assert.equal(stamps.length, 9);
+    assert.ok(stamps[0] > 0 && stamps[stamps.length - 1] < 100);
+
+    const layout = computeContactSheetLayout(9, 1280, 720);
+    assert.equal(layout.cols, 3);
+    assert.equal(layout.rows, 3);
+    assert.ok(layout.totalW > layout.cellW * 3 && layout.totalH > layout.cellH * 3);
+  });
+
+  it('serializes bookmarks to Markdown and round-trips VTT/SRT subtitles with sync offset', () => {
+    const cues = [
+      { id: 'c1', startSec: 1, endSec: 3.5, text: 'Hello world' },
+      { id: 'c2', startSec: 5, endSec: 7.25, text: 'Second cue' },
+    ];
+    const vtt = serializeCuesToVtt(cues, 0.5);
+    const parsedVtt = parseSubtitleText(vtt);
+    assert.equal(parsedVtt.length, 2);
+    assert.ok(Math.abs(parsedVtt[0].startSec - 1.5) < 0.01);
+    assert.equal(parsedVtt[1].text, 'Second cue');
+
+    const srt = serializeCuesToSrt(cues, 0);
+    const parsedSrt = parseSubtitleText(srt);
+    assert.equal(parsedSrt.length, 2);
+    assert.equal(parsedSrt[0].text, 'Hello world');
+
+    const md = serializeBookmarksMarkdown('demo.mp4', 'home:/Videos/demo.mp4', [
+      { timeSec: 12, label: 'Intro | Scene 1' },
+    ]);
+    assert.ok(md.includes('# Video Bookmarks — demo.mp4'));
+    assert.ok(md.includes('Intro \\| Scene 1'));
+    assert.ok(md.includes('0:12'));
+  });
+});
+
+import {
+  staticVfsDelete,
+  staticVfsList,
+  staticVfsReadBuffer,
+  staticVfsSearch,
+  staticVfsUsage,
+  staticVfsWriteBuffer,
+} from '../src/lib/staticVfsDb.ts';
+import { nowPlayingService } from '../src/services/nowPlayingService.ts';
+import { findActiveLyricIndex, formatLrcTimestamp, parseLrcText, serializeLrc } from '../src/lib/lrcParser.ts';
+import { encodeAnimatedGif, lzwEncodeGif, quantizeRgbaToIndices } from '../src/lib/gifEncoder.ts';
+import {
+  buildEditedImagePath,
+  buildImageFilterCss,
+  clampCropRect,
+  computeCropPresetRect,
+  cropRectToPixels,
+  DEFAULT_IMAGE_EDIT,
+  hasActiveImageEdits,
+  imageFormatToMime,
+} from '../src/lib/imageEdit.ts';
+
+describe('nOS 3.1 Static Binary VFS, Now Playing, LRC, GIF & Image Edit Helpers', () => {
+  it('stores and retrieves exact binary buffers via staticVfsDb offline fallback', async () => {
+    const fakePng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xde, 0xad, 0xbe, 0xef]);
+    const pathKey = 'home:/Pictures/offline-test.png';
+    await staticVfsWriteBuffer(pathKey, fakePng.buffer.slice(0), 'image/png');
+
+    const back = await staticVfsReadBuffer(pathKey);
+    assert.ok(back);
+    assert.deepEqual(Array.from(new Uint8Array(back)), Array.from(fakePng));
+
+    const listing = await staticVfsList('home:/Pictures');
+    assert.ok(listing.some((e) => e.path === pathKey && e.size === fakePng.byteLength));
+
+    const hits = await staticVfsSearch('home:/', 'offline-test');
+    assert.equal(hits.length, 1);
+
+    const usage = await staticVfsUsage();
+    assert.ok(usage.totalBytes >= fakePng.byteLength);
+
+    await staticVfsDelete(pathKey);
+    assert.equal(await staticVfsReadBuffer(pathKey), null);
+  });
+
+  it('publishes Now Playing state, protects active foreground player from idle overwrite, and routes controls', () => {
+    let musicToggles = 0;
+    let videoToggles = 0;
+    let lastSeek = -1;
+
+    nowPlayingService.clear('music');
+    nowPlayingService.clear('video');
+    assert.equal(nowPlayingService.getSnapshot().active, false);
+
+    nowPlayingService.publish(
+      'music',
+      { title: 'Lo-Fi Loop', path: 'home:/Music/lofi.mp3', playing: true, currentTime: 12, duration: 120 },
+      { togglePlay: () => { musicToggles += 1; }, seek: (s) => { lastSeek = s; } }
+    );
+    assert.equal(nowPlayingService.getSnapshot().source, 'music');
+    assert.equal(nowPlayingService.getSnapshot().title, 'Lo-Fi Loop');
+
+    // Idle video player must NOT steal active playing music widget
+    nowPlayingService.publish(
+      'video',
+      { title: 'Idle Clip', path: 'home:/Videos/idle.mp4', playing: false, currentTime: 0, duration: 60 },
+      { togglePlay: () => { videoToggles += 1; } }
+    );
+    assert.equal(nowPlayingService.getSnapshot().source, 'music');
+
+    nowPlayingService.togglePlay();
+    nowPlayingService.seek(45);
+    assert.equal(musicToggles, 1);
+    assert.equal(videoToggles, 0);
+    assert.equal(lastSeek, 45);
+
+    // Actively playing video DOES take over
+    nowPlayingService.publish(
+      'video',
+      { title: 'Reel', path: 'home:/Videos/reel.mp4', playing: true, currentTime: 3, duration: 30 },
+      { togglePlay: () => { videoToggles += 1; } }
+    );
+    assert.equal(nowPlayingService.getSnapshot().source, 'video');
+    nowPlayingService.togglePlay();
+    assert.equal(videoToggles, 1);
+
+    nowPlayingService.clear('music'); // wrong owner does not clear video
+    assert.equal(nowPlayingService.getSnapshot().source, 'video');
+    nowPlayingService.clear('video');
+    assert.equal(nowPlayingService.getSnapshot().active, false);
+  });
+
+  it('parses synced .lrc lyrics with metadata, multi-timestamps, offset, and serializes back cleanly', () => {
+    const sample = `[ti:Horizon]
+[ar:nOS Synth]
+[offset:500]
+[00:01.00]First line
+[00:04.50][00:12.00]Repeated chorus
+[00:08.25]Bridge verse
+`;
+    const parsed = parseLrcText(sample);
+    assert.equal(parsed.title, 'Horizon');
+    assert.equal(parsed.artist, 'nOS Synth');
+    assert.equal(parsed.offsetSec, 0.5);
+    assert.equal(parsed.lines.length, 4);
+    assert.equal(parsed.lines[0].text, 'First line');
+    assert.equal(parsed.lines[1].timeSec, 4.5);
+    assert.equal(parsed.lines[3].timeSec, 12);
+
+    assert.equal(findActiveLyricIndex(parsed.lines, 0, 0), -1);
+    assert.equal(findActiveLyricIndex(parsed.lines, 4.2, 0.5), 1); // 4.7 >= 4.5
+    assert.equal(formatLrcTimestamp(65.42), '[01:05.42]');
+
+    const serialized = serializeLrc(parsed);
+    const reparsed = parseLrcText(serialized);
+    assert.equal(reparsed.title, 'Horizon');
+    assert.equal(reparsed.lines.length, 4);
+  });
+
+  it('encodes valid animated GIF89a bytes with quantization, LZW compression, and trailer', () => {
+    const w = 4;
+    const h = 4;
+    const frameA = new Uint8ClampedArray(w * h * 4);
+    const frameB = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i += 1) {
+      frameA[i * 4] = 255;
+      frameA[i * 4 + 3] = 255;
+      frameB[i * 4 + 2] = 255;
+      frameB[i * 4 + 3] = 255;
+    }
+
+    const indices = quantizeRgbaToIndices(frameA, w, h);
+    assert.equal(indices.length, w * h);
+    const lzw = lzwEncodeGif(indices, 8);
+    assert.ok(lzw.length > 0);
+
+    const gif = encodeAnimatedGif(
+      [
+        { rgba: frameA, width: w, height: h, delayMs: 120 },
+        { rgba: frameB, width: w, height: h, delayMs: 120 },
+      ],
+      w,
+      h
+    );
+    const header = String.fromCharCode(...gif.slice(0, 6));
+    assert.equal(header, 'GIF89a');
+    assert.equal(gif[gif.length - 1], 0x3b);
+    assert.ok(gif.length > 800);
+  });
+
+  it('computes Preview image filters, crop presets, clamps, pixel rects, and output paths', () => {
+    assert.equal(hasActiveImageEdits(DEFAULT_IMAGE_EDIT), false);
+    assert.equal(buildImageFilterCss(DEFAULT_IMAGE_EDIT), 'none');
+
+    const edited = { ...DEFAULT_IMAGE_EDIT, brightness: 1.25, contrast: 0.9, sepia: true, invert: true };
+    assert.equal(hasActiveImageEdits(edited), true);
+    assert.equal(buildImageFilterCss(edited), 'brightness(1.25) contrast(0.90) sepia(0.85) invert(1)');
+
+    const sq = computeCropPresetRect('1:1', 1600, 900);
+    assert.ok(Math.abs(sq.w * 1600 - sq.h * 900) < 4);
+
+    const clamped = clampCropRect({ x: 0.9, y: -0.2, w: 0.5, h: 0.01 });
+    assert.equal(clamped.y, 0);
+    assert.equal(clamped.h, 0.05);
+    assert.ok(Math.abs(clamped.x + clamped.w - 1) < 1e-6);
+
+    const px = cropRectToPixels({ x: 0.25, y: 0.25, w: 0.5, h: 0.5 }, 800, 600);
+    assert.deepEqual(px, { sx: 200, sy: 150, sw: 400, sh: 300 });
+
+    assert.match(buildEditedImagePath('home:/Pictures/shot.png', 'webp'), /^home:\/Pictures\/shot-edited-[a-z0-9]+\.webp$/);
+    assert.equal(imageFormatToMime('png'), 'image/png');
+    assert.equal(imageFormatToMime('jpg'), 'image/jpeg');
+    assert.equal(imageFormatToMime('webp'), 'image/webp');
+  });
+});

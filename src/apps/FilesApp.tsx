@@ -8,6 +8,7 @@ import {
   Copy,
   Download,
   Edit3,
+  Eye,
   File as FileIcon,
   FilePlus2,
   Folder,
@@ -27,6 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import { OsConfirmDialog, OsPromptDialog, type OsConfirmConfig, type OsPromptConfig } from '../components/OsDialog';
+import { QuickLookModal } from '../components/QuickLookModal';
 import { OsCheckbox } from '../components/ui/ExpressiveControls';
 import { formatBytes } from '../lib/api';
 import { findAppForFile } from '../lib/apps';
@@ -82,6 +84,7 @@ function makeDuplicateName(name: string): string {
 
 export const FilesApp: React.FC<AppRuntimeProps> = ({
   args,
+  isFocused,
   layoutMode,
   openApp,
   recordRecent,
@@ -107,6 +110,7 @@ export const FilesApp: React.FC<AppRuntimeProps> = ({
   const [clipboardOp, setClipboardOp] = useState<{ mode: 'copy' | 'cut'; entry: VfsEntry } | null>(null);
 
   const [editing, setEditing] = useState<{ path: string; content: string; saving: boolean } | null>(null);
+  const [quickLookPath, setQuickLookPath] = useState<string | null>(null);
   const [promptConfig, setPromptConfig] = useState<OsPromptConfig | null>(null);
   const [confirmConfig, setConfirmConfig] = useState<OsConfirmConfig | null>(null);
 
@@ -708,7 +712,50 @@ export const FilesApp: React.FC<AppRuntimeProps> = ({
   );
 
   const selectedEntry = entries.find((e) => e.path === selected) || null;
+  const quickLookIdx = quickLookPath ? filtered.findIndex((e) => e.path === quickLookPath) : -1;
+  const quickLookEntry = quickLookIdx >= 0 ? filtered[quickLookIdx] : null;
   const activeChanges = syncPlan.filter((p) => p.action !== 'equal').length;
+
+  useEffect(() => {
+    if (!isFocused) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (editing || promptConfig || confirmConfig || syncPanelOpen || trashView) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+        return;
+      }
+      if (e.key === ' ') {
+        if (quickLookPath) {
+          e.preventDefault();
+          setQuickLookPath(null);
+        } else if (selectedEntry) {
+          e.preventDefault();
+          setQuickLookPath(selectedEntry.path);
+        }
+      } else if (e.key === 'Escape' && quickLookPath) {
+        e.preventDefault();
+        setQuickLookPath(null);
+      } else if (quickLookPath && quickLookIdx >= 0) {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+          if (quickLookIdx < filtered.length - 1) {
+            e.preventDefault();
+            const next = filtered[quickLookIdx + 1];
+            setQuickLookPath(next.path);
+            setSelected(next.path);
+          }
+        } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+          if (quickLookIdx > 0) {
+            e.preventDefault();
+            const prev = filtered[quickLookIdx - 1];
+            setQuickLookPath(prev.path);
+            setSelected(prev.path);
+          }
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isFocused, editing, promptConfig, confirmConfig, syncPanelOpen, trashView, quickLookPath, quickLookIdx, selectedEntry, filtered]);
 
   return (
     <div
@@ -1048,6 +1095,15 @@ export const FilesApp: React.FC<AppRuntimeProps> = ({
             <div className="flex flex-wrap items-center gap-1">
               <button
                 type="button"
+                onClick={() => setQuickLookPath(selectedEntry.path)}
+                className="nos-btn nos-btn-primary py-1 px-2 text-xs"
+                title="Quick Look preview (Space)"
+                aria-label="Quick Look preview"
+              >
+                <Eye className="h-3 w-3" /> Preview
+              </button>
+              <button
+                type="button"
                 onClick={async () => {
                   await clipboardService.copyText(selectedEntry.path, 'Files');
                   notify(`Copied path: ${selectedEntry.path}`, 'success');
@@ -1281,6 +1337,31 @@ export const FilesApp: React.FC<AppRuntimeProps> = ({
         </div>
       )}
 
+      <QuickLookModal
+        entry={quickLookEntry}
+        hasPrev={quickLookIdx > 0}
+        hasNext={quickLookIdx >= 0 && quickLookIdx < filtered.length - 1}
+        onPrev={() => {
+          if (quickLookIdx > 0) {
+            const prev = filtered[quickLookIdx - 1];
+            setQuickLookPath(prev.path);
+            setSelected(prev.path);
+          }
+        }}
+        onNext={() => {
+          if (quickLookIdx >= 0 && quickLookIdx < filtered.length - 1) {
+            const next = filtered[quickLookIdx + 1];
+            setQuickLookPath(next.path);
+            setSelected(next.path);
+          }
+        }}
+        onClose={() => setQuickLookPath(null)}
+        onOpen={(entry) => {
+          setQuickLookPath(null);
+          void handleOpenEntry(entry);
+        }}
+        onNotify={(msg, level) => notify(msg, level, 'files')}
+      />
       <OsPromptDialog config={promptConfig} onClose={() => setPromptConfig(null)} />
       <OsConfirmDialog config={confirmConfig} onClose={() => setConfirmConfig(null)} />
     </div>

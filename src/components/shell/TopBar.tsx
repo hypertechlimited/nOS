@@ -7,12 +7,17 @@ import {
   Download,
   Keyboard,
   LogOut,
+  Music2,
+  Pause,
+  Play,
   Search,
   SlidersHorizontal,
   Timer,
+  Video,
 } from 'lucide-react';
 import { adToBs, formatBsDate } from '../../lib/bsDate';
 import { formatBadgeCount, markAllNotificationsRead, markAppNotificationsRead } from '../../lib/notifications';
+import { nowPlayingService } from '../../services/nowPlayingService';
 import { formatDurationClock, timerService } from '../../services/timerService';
 import {
   DEFAULT_LOCALE,
@@ -121,9 +126,15 @@ export const TopBar: React.FC<TopBarProps> = ({
   onSignOut,
 }) => {
   const [timerState, setTimerState] = useState(() => timerService.getState());
+  const [nowPlaying, setNowPlaying] = useState(() => nowPlayingService.getSnapshot());
 
   useEffect(() => {
-    return timerService.subscribe(() => setTimerState(timerService.getState()));
+    const u1 = timerService.subscribe(() => setTimerState(timerService.getState()));
+    const u2 = nowPlayingService.subscribe(() => setNowPlaying(nowPlayingService.getSnapshot()));
+    return () => {
+      u1();
+      u2();
+    };
   }, []);
 
   const locale = settings.locale || DEFAULT_LOCALE;
@@ -209,8 +220,35 @@ export const TopBar: React.FC<TopBarProps> = ({
         )}
       </div>
 
-      {/* Right Zone: Spotlight + Grouped Quick Settings + Battery + Notifs + Clock + User */}
+      {/* Right Zone: Now Playing + Spotlight + Grouped Quick Settings + Battery + Notifs + Clock + User */}
       <div className="flex shrink-0 items-center gap-1">
+        {nowPlaying.active && (
+          <div className="hidden md:flex h-7 items-center gap-1 rounded-lg border border-[var(--nos-border)] bg-white/[0.06] pl-1.5 pr-1 text-[11px] transition-colors hover:bg-white/10">
+            <button
+              type="button"
+              onClick={() => onOpenApp(nowPlaying.source, nowPlaying.path ? { path: nowPlaying.path } : undefined)}
+              className="flex max-w-[120px] items-center gap-1.5 truncate text-left text-[var(--nos-text)]"
+              title={`Open ${nowPlaying.source === 'music' ? 'Music Player' : 'Video Player'} — ${nowPlaying.title}`}
+            >
+              {nowPlaying.source === 'music' ? (
+                <Music2 className={`h-3 w-3 shrink-0 text-rose-300 ${nowPlaying.playing ? 'animate-pulse' : ''}`} />
+              ) : (
+                <Video className={`h-3 w-3 shrink-0 text-violet-300 ${nowPlaying.playing ? 'animate-pulse' : ''}`} />
+              )}
+              <span className="truncate font-medium">{nowPlaying.title}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => nowPlayingService.togglePlay()}
+              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[var(--nos-primary)]/20 text-[var(--nos-primary)] hover:bg-[var(--nos-primary)]/35"
+              title={nowPlaying.playing ? 'Pause' : 'Play'}
+              aria-label={nowPlaying.playing ? 'Pause active media' : 'Play active media'}
+            >
+              {nowPlaying.playing ? <Pause className="h-2.5 w-2.5" /> : <Play className="h-2.5 w-2.5" />}
+            </button>
+          </div>
+        )}
+
         <button
           type="button"
           onClick={(e) => {

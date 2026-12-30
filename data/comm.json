@@ -20,6 +20,34 @@
       "kind": "room",
       "memberIds": [],
       "createdAt": 1798555835325
+    },
+    {
+      "id": "room:unit-my9oie32",
+      "name": "unit-my9oie32",
+      "kind": "room",
+      "memberIds": [],
+      "createdAt": 1798607573966
+    },
+    {
+      "id": "room:unit-my9onv9v",
+      "name": "unit-my9onv9v",
+      "kind": "room",
+      "memberIds": [],
+      "createdAt": 1798607829523
+    },
+    {
+      "id": "room:unit-my9pl8vc",
+      "name": "unit-my9pl8vc",
+      "kind": "room",
+      "memberIds": [],
+      "createdAt": 1798609386792
+    },
+    {
+      "id": "room:unit-my9pv4db",
+      "name": "unit-my9pv4db",
+      "kind": "room",
+      "memberIds": [],
+      "createdAt": 1798609847519
     }
   ],
   "messages": {
@@ -34,6 +62,50 @@
         "senderUsername": "testuser",
         "text": "Hello realtime",
         "createdAt": 1798555835325
+      }
+    ],
+    "room:unit-my9oie32": [
+      {
+        "id": "msg-1798607573966-abcdef",
+        "channelId": "room:unit-my9oie32",
+        "senderId": "u-test",
+        "senderName": "Test User",
+        "senderUsername": "testuser",
+        "text": "Hello realtime",
+        "createdAt": 1798607573967
+      }
+    ],
+    "room:unit-my9onv9v": [
+      {
+        "id": "msg-1798607829524-abcdef",
+        "channelId": "room:unit-my9onv9v",
+        "senderId": "u-test",
+        "senderName": "Test User",
+        "senderUsername": "testuser",
+        "text": "Hello realtime",
+        "createdAt": 1798607829524
+      }
+    ],
+    "room:unit-my9pl8vc": [
+      {
+        "id": "msg-1798609386793-abcdef",
+        "channelId": "room:unit-my9pl8vc",
+        "senderId": "u-test",
+        "senderName": "Test User",
+        "senderUsername": "testuser",
+        "text": "Hello realtime",
+        "createdAt": 1798609386793
+      }
+    ],
+    "room:unit-my9pv4db": [
+      {
+        "id": "msg-1798609847520-abcdef",
+        "channelId": "room:unit-my9pv4db",
+        "senderId": "u-test",
+        "senderName": "Test User",
+        "senderUsername": "testuser",
+        "text": "Hello realtime",
+        "createdAt": 1798609847520
       }
     ]
   }
