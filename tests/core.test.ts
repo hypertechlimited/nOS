@@ -1596,7 +1596,6 @@ describe('Phase 0 Distro Hygiene & Production Safety Guards', () => {
   });
 });
 
-import os from 'node:os';
 import { AgentConsentBroker, isScopeSatisfied } from '../src/services/agentBroker.ts';
 import { createDataBackupManifest, verifyBackupManifest } from '../server/storage.ts';
 import { CORE_APP_IDS } from '../src/lib/apps.ts';

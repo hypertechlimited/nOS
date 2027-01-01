@@ -215,19 +215,20 @@ export class AgentConsentBroker {
    * Auto-yields control immediately when the human user touches pointer or keyboard.
    */
   pauseSession(reason = 'User input detected'): boolean {
-    if (this.state.status !== 'active' || !this.state.activeSession) return false;
+    const session = this.state.activeSession;
+    if (this.state.status !== 'active' || !session) return false;
     this.state = {
       ...this.state,
       status: 'paused',
       activeSession: {
-        ...this.state.activeSession,
+        ...session,
         pauseReason: reason,
       },
     };
     this.pushHistory({
-      actor: this.state.activeSession.actor,
-      source: this.state.activeSession.source,
-      scope: this.state.activeSession.scope,
+      actor: session.actor,
+      source: session.source,
+      scope: session.scope,
       outcome: 'paused',
       detail: reason,
     });
