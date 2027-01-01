@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+
+export XDG_CURRENT_DESKTOP="nOS"
+export XDG_SESSION_DESKTOP="nOS"
+export XDG_SESSION_TYPE="wayland"
+export MOZ_ENABLE_WAYLAND=1
+export QT_QPA_PLATFORM="wayland;xcb"
+export GDK_BACKEND="wayland,x11"
+
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/nos/labwc"
+mkdir -p "$CONFIG_DIR"
+
+if [ -d /usr/share/nos/labwc ] && [ ! -f "$CONFIG_DIR/rc.xml" ]; then
+  cp -r /usr/share/nos/labwc/. "$CONFIG_DIR/"
+fi
+
+# Start the local HAL daemon if installed
+if command -v nos-hald >/dev/null 2>&1; then
+  nos-hald &
+fi
+
+exec labwc -C "$CONFIG_DIR"

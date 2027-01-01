@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=nOS Session (Wayland)
+Comment=Lightweight Cutefish-inspired nOS desktop session powered by labwc
+Exec=/usr/bin/nos-session
+TryExec=/usr/bin/nos-session
+Type=Application
+DesktopNames=nOS;wlroots;
