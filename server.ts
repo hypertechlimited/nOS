@@ -73,6 +73,14 @@ import {
 
 const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
+const NOS_VERSION = (() => {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')) as { version?: string };
+    return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '2.0.0';
+  } catch {
+    return '2.0.0';
+  }
+})();
 
 async function bootstrap() {
   const app = express();
@@ -104,7 +112,7 @@ async function bootstrap() {
   app.get('/api/system/info', (req: AuthenticatedRequest, res) => {
     res.json({
       name: 'nOS',
-      version: '2.0.0',
+      version: NOS_VERSION,
       coiEnabled: ENABLE_COI,
       nodeVersion: process.version,
       authenticated: Boolean(req.user),

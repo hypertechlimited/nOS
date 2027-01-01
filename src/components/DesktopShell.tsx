@@ -4,6 +4,7 @@ import { APP_MAP, findAppForFile } from '../lib/apps';
 import { appendOsNotification, markAppNotificationsRead, getUnreadCountByApp } from '../lib/notifications';
 import { loadRecentFiles, recordRecentFile } from '../lib/recents';
 import { playOsSound, type SoundKind } from '../lib/sound';
+import { NOS_VERSION } from '../lib/staticMode';
 import { applyWaitingSwUpdate } from '../lib/swUpdates';
 import { captureWindowThumbnail } from '../lib/thumbnails';
 import {
@@ -26,12 +27,14 @@ import {
   getMruWindowIds,
 } from '../lib/windowManager';
 import { useWindowManager } from '../hooks/useWindowManager';
+import { agentBroker } from '../services/agentBroker';
 import { clipboardService } from '../services/clipboardService';
 import { nativeKernel } from '../services/kernel';
 import { realtimeClient } from '../services/realtimeClient';
 import { remoteBridge, type RemoteBridgeState } from '../services/remoteBridge';
 import { timerService } from '../services/timerService';
 import { workflowService } from '../services/workflowService';
+import { AgentConsentOverlay } from './shell/AgentConsentOverlay';
 import type {
   AppId,
   OsNotificationItem,
@@ -91,6 +94,21 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   const [controlOpen, setControlOpen] = useState(false);
   const [weatherOpen, setWeatherOpen] = useState(false);
   const [activeMenu, setActiveMenu] = useState<MacMenuId>(null);
+  useEffect(() => {
+    const onHumanInput = () => {
+      const s = agentBroker.getState();
+      if (s.status === 'active' && s.activeSession?.scope === 'control') {
+        agentBroker.pauseSession('User input detected');
+      }
+    };
+    window.addEventListener('pointerdown', onHumanInput, { passive: true, capture: true });
+    window.addEventListener('keydown', onHumanInput, { passive: true, capture: true });
+    return () => {
+      window.removeEventListener('pointerdown', onHumanInput, { capture: true });
+      window.removeEventListener('keydown', onHumanInput, { capture: true });
+    };
+  }, []);
+
   const [aboutOpen, setAboutOpen] = useState(false);
   const [clipboardOpen, setClipboardOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -1065,6 +1083,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
       />
 
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <AgentConsentOverlay />
 
       {aboutOpen && (
         <div
@@ -1092,7 +1111,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
             </div>
             <h2 className="mt-3 text-lg font-semibold tracking-tight">nOS Desktop</h2>
             <p className="font-mono-tabular mt-0.5 text-[11px] text-[var(--nos-muted)]">
-              Version {systemInfo?.version || '2.9.0'} · {systemInfo?.nodeVersion || 'Web Runtime'}
+              Version {systemInfo?.version || NOS_VERSION} · {systemInfo?.nodeVersion || 'Web Runtime'}
             </p>
             <p className="mt-3 text-xs leading-relaxed text-[var(--nos-muted)]">
               Adaptive glass desktop operating system with free OpenStreetMap 3D &amp; Satellite maps, macOS-style menu bar, expressive spring physics, and offline-ready PWA shell.

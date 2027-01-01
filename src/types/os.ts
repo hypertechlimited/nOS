@@ -183,18 +183,16 @@ export const DEFAULT_SETTINGS: UserSettings = {
   reducedMotion: false,
   pinnedApps: [
     'files',
-    'terminal',
-    'clock',
-    'calendar',
-    'contacts',
-    'maps',
-    'appstore',
     'textpad',
-    'plugins',
-    'youtube',
-    'gmail',
-    'video',
+    'terminal',
+    'calculator',
+    'calendar',
+    'clock',
     'settings',
+    'taskmgr',
+    'preview',
+    'video',
+    'appstore',
   ],
   fluidLighting: true,
   physicsPreset: 'expressive',
@@ -262,9 +260,61 @@ export type NativeServiceId =
   | 'clipboardd'
   | 'timerd'
   | 'syncd'
-  | 'workflowd';
+  | 'workflowd'
+  | 'agentd';
 
 export type NativeServiceState = 'running' | 'degraded' | 'stopped';
+
+export type HalTarget = 'browser-host' | 'server-host' | 'desktop-tauri' | 'linux-session';
+
+export type AppTier = 'core' | 'beta' | 'lab';
+
+export type AppPermission =
+  | 'vfs:read'
+  | 'vfs:write'
+  | 'network'
+  | 'audio'
+  | 'camera'
+  | 'pty'
+  | 'mcp:invoke'
+  | 'system:power';
+
+export type AgentSessionStatus = 'idle' | 'requesting' | 'active' | 'paused';
+export type AgentScope = 'read' | 'write' | 'control';
+
+export interface AgentSessionRequest {
+  id: string;
+  actor: string;
+  source: 'mcp' | 'workflow' | 'remote';
+  scope: AgentScope;
+  toolName?: string;
+  summary: string;
+  ttlSeconds: number;
+  requestedAt: number;
+}
+
+export interface AgentBrokerState {
+  status: AgentSessionStatus;
+  activeSession: {
+    id: string;
+    actor: string;
+    source: 'mcp' | 'workflow' | 'remote';
+    scope: AgentScope;
+    grantedAt: number;
+    expiresAt: number;
+    pauseReason?: string;
+  } | null;
+  pendingRequest: AgentSessionRequest | null;
+  history: Array<{
+    id: string;
+    actor: string;
+    source: 'mcp' | 'workflow' | 'remote';
+    scope: AgentScope;
+    outcome: 'granted' | 'denied' | 'paused' | 'resumed' | 'stopped' | 'expired';
+    detail: string;
+    ts: number;
+  }>;
+}
 
 export interface NativeServiceDescriptor {
   id: NativeServiceId;
@@ -278,7 +328,7 @@ export interface NativeServiceDescriptor {
 }
 
 export interface HalCapabilitiesSnapshot {
-  target: 'browser-host' | 'bios-target';
+  target: HalTarget | 'bios-target';
   cpuCores: number;
   deviceMemoryGb: number | null;
   displayWidth: number;
@@ -297,6 +347,16 @@ export interface HalCapabilitiesSnapshot {
   wakeLockActive: boolean;
   storageUsageBytes: number | null;
   storageQuotaBytes: number | null;
+  controllers?: {
+    power: boolean;
+    network: boolean;
+    audio: boolean;
+    display: boolean;
+    storage: boolean;
+    pty: boolean;
+    launcher: boolean;
+    auth: boolean;
+  };
 }
 
 export interface WindowLaunchArgs {

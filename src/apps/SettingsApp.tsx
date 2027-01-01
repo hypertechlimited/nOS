@@ -25,7 +25,7 @@ import { AppIconBadge } from '../components/AppIconBadge';
 import { AVATAR_GRADIENTS, AVATAR_PRESETS, AvatarBadge } from '../components/AvatarBadge';
 import { OsCheckbox, OsSegmented, OsSlider, OsSwitch } from '../components/ui/ExpressiveControls';
 import { VectorWallpaper } from '../components/VectorWallpaper';
-import { createStaticSystemInfo, isStaticMode } from '../lib/staticMode';
+import { createStaticSystemInfo, isStaticMode, NOS_VERSION } from '../lib/staticMode';
 import {
   DEFAULT_LOCALE,
   type AppId,
@@ -857,7 +857,7 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
               <h2 className="text-base font-semibold">Runtime & Platform Capabilities</h2>
               <div className="grid gap-2.5 sm:grid-cols-2">
                 {[
-                  ['nOS Version', sysInfo?.version || '2.0.0'],
+                  ['nOS Version', sysInfo?.version || NOS_VERSION],
                   ['Node Runtime', sysInfo?.nodeVersion || '—'],
                   ['Cross-Origin Isolated (COI)', typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated ? 'Active' : 'Disabled (ENABLE_COI=true to enable)'],
                   ['SharedArrayBuffer', typeof SharedArrayBuffer !== 'undefined' ? 'Available' : 'Requires COI'],

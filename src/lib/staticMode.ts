@@ -28,10 +28,13 @@ export function createStaticGuestUser(): PublicUser {
   };
 }
 
+export const NOS_VERSION: string =
+  typeof __NOS_VERSION__ !== 'undefined' && __NOS_VERSION__ ? __NOS_VERSION__ : '2.0.0';
+
 export function createStaticSystemInfo(): SystemInfo {
   return {
     name: 'nOS',
-    version: '2.9.0',
+    version: NOS_VERSION,
     coiEnabled: typeof crossOriginIsolated !== 'undefined' ? crossOriginIsolated : false,
     nodeVersion: 'Static Web',
     authenticated: true,

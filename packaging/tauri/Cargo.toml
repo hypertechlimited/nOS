@@ -1,0 +1,26 @@
+[package]
+name = "nos-desktop"
+version = "2.0.0"
+description = "nOS native desktop runtime (Tauri v2 + Rust IPC bridge)"
+edition = "2021"
+license = "BSD-2-Clause"
+
+[lib]
+name = "nos_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sysinfo = "0.33"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

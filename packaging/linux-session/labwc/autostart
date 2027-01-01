@@ -1,0 +1,10 @@
+# Autostart for nOS Wayland session (labwc)
+# 1. PolicyKit authentication agent (if installed)
+if [ -x /usr/libexec/polkit-gnome-authentication-agent-1 ]; then
+  /usr/libexec/polkit-gnome-authentication-agent-1 &
+fi
+
+# 2. Launch nOS Desktop shell (Tauri runtime)
+if command -v nos-desktop >/dev/null 2>&1; then
+  nos-desktop &
+fi

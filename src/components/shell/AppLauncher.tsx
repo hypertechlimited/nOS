@@ -190,6 +190,17 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
                     className="transition-transform duration-[var(--nos-spring-ms)] ease-[var(--nos-ease)] group-hover:-translate-y-0.5 group-hover:scale-108"
                   />
                   <span className="max-w-full truncate text-[11px] font-medium">{app.name}</span>
+                  {app.tier !== 'core' && (
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide ${
+                        app.tier === 'beta'
+                          ? 'bg-amber-500/15 text-amber-300 border border-amber-400/25'
+                          : 'bg-sky-500/15 text-sky-300 border border-sky-400/25'
+                      }`}
+                    >
+                      {app.tier}
+                    </span>
+                  )}
                 </button>
                 <button
                   type="button"
