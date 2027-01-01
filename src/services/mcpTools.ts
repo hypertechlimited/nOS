@@ -1,14 +1,17 @@
 import { adPartsToBs, adToBs, bsToAd, formatBsDate, utcDateToIsoAdKey } from '../lib/bsDate';
 import { getToolSafety } from '../lib/nlCommandParser';
+import { evaluateUrlSafety } from '../lib/securityScanner';
 import { vfsList, vfsReadJson, vfsReadText, vfsSearch, vfsWriteText } from '../lib/vfs';
 import type { McpToolSpec } from '../types/os';
+import { agentBroker } from './agentBroker';
+import { antivirusService } from './antivirusService';
 import { clipboardService } from './clipboardService';
 import { platformHal } from './hal';
 import { nativeKernel } from './kernel';
 import { timerService } from './timerService';
 
 export interface BuiltInConnectorMeta {
-  id: 'mcp-vfs' | 'mcp-system' | 'mcp-workspace';
+  id: 'mcp-vfs' | 'mcp-system' | 'mcp-workspace' | 'mcp-security';
   name: string;
   description: string;
 }
@@ -28,6 +31,11 @@ export const BUILT_IN_CONNECTOR_META: BuiltInConnectorMeta[] = [
     id: 'mcp-workspace',
     name: 'Daily Workspace MCP',
     description: 'Interact with Clipboard daemon, Contacts, Calendar agenda, and Focus/Alarm timers.',
+  },
+  {
+    id: 'mcp-security',
+    name: 'Hybrid Antivirus & Web Shield MCP',
+    description: 'Run on-demand VFS threat scans and inspect URLs against phishing, Punycode, and rule lists.',
   },
 ];
 
@@ -325,6 +333,49 @@ export const MCP_TOOL_SPECS: McpToolSpec[] = [
       return { ok: true, time, label };
     },
   },
+  {
+    name: 'security.scan',
+    connectorId: 'mcp-security',
+    safety: getToolSafety('security.scan'),
+    description: 'Run a quick or deep Antivirus scan across VFS user files.',
+    inputSchema: {
+      type: 'object',
+      properties: { mode: { type: 'string', enum: ['quick', 'deep'] } },
+    },
+    defaultArgs: { mode: 'quick' },
+    run: async (args) => {
+      const mode = String(args.mode || '').toLowerCase() === 'deep' ? 'deep' : 'quick';
+      const report = await antivirusService.runVfsScan(mode);
+      return {
+        mode: report.mode,
+        filesScanned: report.filesScanned,
+        flaggedFiles: report.flaggedFiles,
+        threatsFound: report.threatsFound,
+        durationMs: report.durationMs,
+        flagged: report.items.slice(0, 8).map((i) => ({
+          path: i.path,
+          riskLevel: i.riskLevel,
+          reasons: i.findings.map((f) => f.title),
+        })),
+      };
+    },
+  },
+  {
+    name: 'security.check_url',
+    connectorId: 'mcp-security',
+    safety: getToolSafety('security.check_url'),
+    description: 'Inspect a URL against Hybrid Web Shield phishing, Punycode, scheme, and domain rules.',
+    inputSchema: {
+      type: 'object',
+      properties: { url: { type: 'string' } },
+      required: ['url'],
+    },
+    defaultArgs: { url: 'https://developer.mozilla.org' },
+    run: async (args) => {
+      const url = String(args.url || '').trim();
+      return evaluateUrlSafety(url, antivirusService.getConfig());
+    },
+  },
 ];
 
 export function getMcpToolSpec(name: string): McpToolSpec | undefined {
@@ -336,5 +387,18 @@ export async function executeMcpTool(name: string, args: Record<string, unknown>
   if (!spec) {
     throw new Error(`Unknown native MCP tool "${name}".`);
   }
-  return spec.run(args);
+  const scope = spec.safety === 'read' ? 'read' : 'write';
+  const targetPath = typeof args.path === 'string' ? args.path : undefined;
+  const check = agentBroker.evaluateToolAccess({
+    toolName: spec.name,
+    scope,
+    targetPath,
+    actor: 'MCP Tool',
+    source: 'mcp',
+  });
+  if (!check.allowed) {
+    throw new Error(check.reason || `Access denied for tool "${name}".`);
+  }
+  const result = await spec.run(args);
+  return agentBroker.redactIfEnabled(spec.name, result);
 }

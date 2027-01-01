@@ -248,10 +248,27 @@ export function readUserFile(username: string, virtualPath: string): { buffer: B
   };
 }
 
+function assertNotProtectedSystemPath(rel: string): void {
+  const lower = rel.toLowerCase();
+  if (
+    lower === '.trash' ||
+    lower.startsWith('.trash/') ||
+    lower === '.nos/settings.json' ||
+    lower === '.nos/trash.json' ||
+    lower === '.nos/apps' ||
+    lower.startsWith('.nos/apps/') ||
+    lower === '.nos-sync' ||
+    lower.startsWith('.nos-sync/')
+  ) {
+    throw new Error('Cannot modify protected system metadata directly.');
+  }
+}
+
 export function writeUserFile(username: string, virtualPath: string, data: Buffer | string): VfsStatEntry {
   const root = getUserRoot(username);
   const rel = normalizeVirtualPath(virtualPath);
   if (!rel) throw new Error('File path cannot be empty');
+  assertNotProtectedSystemPath(rel);
   const buf = typeof data === 'string' ? Buffer.from(data, 'utf8') : data;
   if (buf.length > MAX_FILE_BYTES) {
     throw new Error('File exceeds 12 MB upload limit');
@@ -273,6 +290,7 @@ export function makeUserDirectory(username: string, virtualPath: string): void {
   const root = getUserRoot(username);
   const rel = normalizeVirtualPath(virtualPath);
   if (!rel) throw new Error('Directory path cannot be empty');
+  assertNotProtectedSystemPath(rel);
   const target = resolveConfinedPath(root, rel);
   fs.mkdirSync(target, { recursive: true });
 }
@@ -282,6 +300,8 @@ export function renameUserEntry(username: string, fromPath: string, toPath: stri
   const fromRel = normalizeVirtualPath(fromPath);
   const toRel = normalizeVirtualPath(toPath);
   if (!fromRel || !toRel) throw new Error('Source and destination paths are required');
+  assertNotProtectedSystemPath(fromRel);
+  assertNotProtectedSystemPath(toRel);
   const src = resolveConfinedPath(root, fromRel);
   const dst = resolveConfinedPath(root, toRel);
   if (!fs.existsSync(src)) throw new Error('Source entry not found');
@@ -329,6 +349,7 @@ export function deleteUserEntry(username: string, virtualPath: string): void {
   const root = getUserRoot(username);
   const rel = normalizeVirtualPath(virtualPath);
   if (!rel) throw new Error('Cannot delete workspace root');
+  assertNotProtectedSystemPath(rel);
   const target = resolveConfinedPath(root, rel);
   if (!fs.existsSync(target)) throw new Error('Entry not found');
   fs.rmSync(target, { recursive: true, force: true });
@@ -599,16 +620,30 @@ export function getUserSettings(username: string): Record<string, unknown> {
     : {};
 }
 
+function stripDangerousKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripDangerousKeys);
+  if (value && typeof value === 'object') {
+    const clean: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      clean[k] = stripDangerousKeys(v);
+    }
+    return clean;
+  }
+  return value;
+}
+
 export function saveUserSettings(username: string, settings: Record<string, unknown>): Record<string, unknown> {
   const root = getUserRoot(username);
   ensureUserWorkspace(username);
   const settingsPath = path.join(root, '.nos', 'settings.json');
-  const serialized = JSON.stringify(settings, null, 2);
+  const cleanSettings = stripDangerousKeys(settings) as Record<string, unknown>;
+  const serialized = JSON.stringify(cleanSettings, null, 2);
   if (serialized.length > 64 * 1024) {
     throw new Error('Settings payload too large');
   }
   atomicWriteFile(settingsPath, serialized);
-  return settings;
+  return cleanSettings;
 }
 
 function getSnapshotsDir(username: string): string {
@@ -645,8 +680,14 @@ export function createSnapshot(
   files: Array<{ path: string; contentBase64: string }>
 ): SnapshotManifest {
   const dir = getSnapshotsDir(username);
+  if (!Array.isArray(files) || files.length > 500) {
+    throw new Error('Snapshot must contain at most 500 files');
+  }
   let totalBytes = 0;
   for (const f of files) {
+    if (!f || typeof f.path !== 'string' || typeof f.contentBase64 !== 'string') {
+      throw new Error('Invalid snapshot file entry');
+    }
     normalizeVirtualPath(f.path);
     totalBytes += Math.floor((f.contentBase64.length * 3) / 4);
   }

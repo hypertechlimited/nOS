@@ -36,6 +36,7 @@ const BADGE_BG: Record<AppId, string> = {
   devstudio: 'linear-gradient(145deg, #6366f1 0%, #4338ca 100%)',
   webapp: 'linear-gradient(145deg, #3b82f6 0%, #0ea5e9 100%)',
   browser: 'linear-gradient(145deg, #0ea5e9 0%, #2563eb 100%)',
+  security: 'linear-gradient(145deg, #10b981 0%, #047857 100%)',
 };
 
 const SIZE_CLASSES: Record<NonNullable<AppIconBadgeProps['size']>, { box: string; radius: string; svg: string }> = {
@@ -213,6 +214,12 @@ function renderFilledGlyph(appId: AppId, cls: string) {
       return (
         <svg viewBox="0 0 24 24" fill="currentColor" className={cls}>
           <path d="M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19Zm3.6 5.9-2.2 5.4a1 1 0 0 1-.54.54l-5.4 2.2a.45.45 0 0 1-.58-.58l2.2-5.4a1 1 0 0 1 .54-.54l5.4-2.2a.45.45 0 0 1 .58.58ZM12 10.9a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2Z" />
+        </svg>
+      );
+    case 'security':
+      return (
+        <svg viewBox="0 0 24 24" fill="currentColor" className={cls}>
+          <path d="M12 2.5a1 1 0 0 1 .41.09l6.75 3a1 1 0 0 1 .59.91v5.1c0 4.65-3.05 8.58-7.43 9.85a1.1 1.1 0 0 1-.64 0C7.3 20.18 4.25 16.25 4.25 11.6V6.5a1 1 0 0 1 .59-.91l6.75-3A1 1 0 0 1 12 2.5Zm3.53 7.22a.85.85 0 0 0-1.2-1.2l-3.28 3.28-1.38-1.38a.85.85 0 1 0-1.2 1.2l1.98 1.98a.85.85 0 0 0 1.2 0l3.88-3.88Z" />
         </svg>
       );
   }

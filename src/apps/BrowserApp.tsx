@@ -13,6 +13,8 @@ import {
   Save,
   Search,
   Shield,
+  ShieldAlert,
+  ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
@@ -31,7 +33,9 @@ import {
   type BrowserTab,
 } from '../lib/browserUtils';
 import { slugifyAppId } from '../lib/pwaManifestValidator';
+import { evaluateUrlSafety } from '../lib/securityScanner';
 import { vfsWriteText } from '../lib/vfs';
+import { antivirusService } from '../services/antivirusService';
 import { pwaStore } from '../services/pwaStore';
 import type { AppRuntimeProps } from '../types/os';
 
@@ -82,11 +86,27 @@ export const BrowserApp: React.FC<AppRuntimeProps> = ({
   );
   const [reloadNonce, setReloadNonce] = useState(0);
   const [filterQuery, setFilterQuery] = useState('');
+  const [avConfig, setAvConfig] = useState(() => antivirusService.getConfig());
+  const [bypassedKeys, setBypassedKeys] = useState<string[]>([]);
+
+  useEffect(() => {
+    return antivirusService.subscribe(() => setAvConfig(antivirusService.getConfig()));
+  }, []);
 
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) || tabs[0],
     [tabs, activeTabId]
   );
+
+  const safetyReport = useMemo(
+    () => evaluateUrlSafety(activeTab.url, avConfig),
+    [activeTab.url, avConfig]
+  );
+  const activeBypassKey = `${activeTab.id}::${activeTab.url}`;
+  const isCautionBypassed = bypassedKeys.includes(activeBypassKey);
+  const showShieldInterstitial =
+    safetyReport.verdict === 'blocked' ||
+    (safetyReport.verdict === 'caution' && !isCautionBypassed);
 
   useEffect(() => {
     try {
@@ -382,6 +402,35 @@ export const BrowserApp: React.FC<AppRuntimeProps> = ({
         </form>
 
         <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => openApp('security', { tab: 'webshield' })}
+            className="nos-btn p-1.5"
+            title={
+              isInternal
+                ? 'Internal nOS Surface (Protected)'
+                : safetyReport.verdict === 'blocked'
+                  ? `Web Shield Blocked: ${safetyReport.reasons[0] || 'Unsafe URL'}`
+                  : safetyReport.verdict === 'caution'
+                    ? `Web Shield Caution: ${safetyReport.reasons[0] || 'Verify link'}`
+                    : avConfig.webShieldEnabled
+                      ? `Web Shield Verified (${safetyReport.host})`
+                      : 'Web Shield Paused'
+            }
+            aria-label="Inspect URL in Security Web Shield"
+          >
+            {safetyReport.verdict === 'blocked' ? (
+              <ShieldAlert className="h-3.5 w-3.5 text-[var(--nos-text-danger)]" />
+            ) : safetyReport.verdict === 'caution' ? (
+              <ShieldAlert className="h-3.5 w-3.5 text-[var(--nos-text-warning)]" />
+            ) : (
+              <ShieldCheck
+                className={`h-3.5 w-3.5 ${
+                  avConfig.webShieldEnabled ? 'text-[var(--nos-text-success)]' : 'text-[var(--nos-muted)]'
+                }`}
+              />
+            )}
+          </button>
           {!isInternal && (
             <>
               <button
@@ -620,33 +669,104 @@ export const BrowserApp: React.FC<AppRuntimeProps> = ({
 
         {!isInternal && (
           <div className="flex h-full flex-col">
-            {mayBlock && (
-              <div
-                style={{ borderColor: 'var(--nos-border)' }}
-                className="flex flex-wrap items-center justify-between gap-2 border-b bg-amber-500/10 px-3 py-1.5 text-[11px] text-[var(--nos-text-warning)]"
-              >
-                <span className="flex items-center gap-1.5">
-                  <Shield className="h-3.5 w-3.5 shrink-0" />
-                  This site may block embedded frames in web browsers. Use the button to open directly or wrap as a desktop app.
-                </span>
-                <a
-                  href={activeTab.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="nos-btn py-0.5 px-2 text-[11px]"
-                >
-                  Open Externally
-                </a>
+            {showShieldInterstitial ? (
+              <div className="flex flex-1 items-center justify-center p-6">
+                <div className="nos-glass-strong max-w-md space-y-3 rounded-2xl border border-[var(--nos-border-strong)] p-5">
+                  <div className="flex items-center gap-2.5">
+                    <span
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
+                        safetyReport.verdict === 'blocked'
+                          ? 'border-red-500/45 bg-red-500/15 text-[var(--nos-text-danger)]'
+                          : 'border-amber-500/45 bg-amber-500/15 text-[var(--nos-text-warning)]'
+                      }`}
+                    >
+                      <ShieldAlert className="h-4.5 w-4.5" />
+                    </span>
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-semibold text-[var(--nos-text)]">
+                        {safetyReport.verdict === 'blocked'
+                          ? 'Internet Web Shield Blocked This Destination'
+                          : 'Internet Web Shield Caution'}
+                      </h3>
+                      <p className="font-mono-tabular truncate text-[10.5px] text-[var(--nos-muted)]">
+                        {safetyReport.host || activeTab.url}
+                      </p>
+                    </div>
+                  </div>
+
+                  <ul className="list-disc space-y-1 pl-4 text-[11px] leading-relaxed text-[var(--nos-text)]">
+                    {safetyReport.reasons.map((r, i) => (
+                      <li key={i}>{r}</li>
+                    ))}
+                  </ul>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => navigateActiveTab('nos://start')}
+                      className="nos-btn nos-btn-primary py-1.5 px-3 text-[11px]"
+                    >
+                      Go Back Safe
+                    </button>
+                    {safetyReport.upgradeHttpsUrl && (
+                      <button
+                        type="button"
+                        onClick={() => navigateActiveTab(safetyReport.upgradeHttpsUrl!)}
+                        className="nos-btn py-1.5 px-3 text-[11px]"
+                      >
+                        Upgrade to HTTPS
+                      </button>
+                    )}
+                    {safetyReport.verdict === 'caution' && (
+                      <button
+                        type="button"
+                        onClick={() => setBypassedKeys((prev) => [...prev, activeBypassKey])}
+                        className="nos-btn py-1.5 px-3 text-[11px]"
+                      >
+                        Proceed Once
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => openApp('security', { tab: 'webshield' })}
+                      className="nos-btn py-1.5 px-3 text-[11px]"
+                    >
+                      Web Shield Settings
+                    </button>
+                  </div>
+                </div>
               </div>
+            ) : (
+              <>
+                {mayBlock && (
+                  <div
+                    style={{ borderColor: 'var(--nos-border)' }}
+                    className="flex flex-wrap items-center justify-between gap-2 border-b bg-amber-500/10 px-3 py-1.5 text-[11px] text-[var(--nos-text-warning)]"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <Shield className="h-3.5 w-3.5 shrink-0" />
+                      This site may block embedded frames in web browsers. Use the button to open directly or wrap as a desktop app.
+                    </span>
+                    <a
+                      href={activeTab.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="nos-btn py-0.5 px-2 text-[11px]"
+                    >
+                      Open Externally
+                    </a>
+                  </div>
+                )}
+                <iframe
+                  key={`${activeTab.id}-${activeTab.url}-${reloadNonce}`}
+                  title={activeTab.title}
+                  src={activeTab.url}
+                  sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
+                  referrerPolicy="no-referrer"
+                  className="min-h-0 flex-1 w-full border-0 bg-white"
+                />
+              </>
             )}
-            <iframe
-              key={`${activeTab.id}-${activeTab.url}-${reloadNonce}`}
-              title={activeTab.title}
-              src={activeTab.url}
-              sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
-              referrerPolicy="no-referrer"
-              className="min-h-0 flex-1 w-full border-0 bg-white"
-            />
           </div>
         )}
       </div>

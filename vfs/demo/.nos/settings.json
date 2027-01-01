@@ -1,6 +1,6 @@
 {
   "settingsVersion": 3,
-  "theme": "parchment",
+  "theme": "atelier",
   "glassMode": "solid",
   "wallpaper": "vector:orbital",
   "soundEnabled": true,
@@ -90,22 +90,29 @@
       "id": "w-notes",
       "kind": "notes",
       "enabled": true,
-      "x": 839,
-      "y": 66
+      "x": 605,
+      "y": 8
     },
     {
       "id": "w-clock",
       "kind": "clock",
       "enabled": true,
-      "x": 580,
-      "y": 176
+      "x": 605,
+      "y": 215
+    },
+    {
+      "id": "w-battery",
+      "kind": "battery",
+      "enabled": false,
+      "x": 460,
+      "y": 170
     },
     {
       "id": "w-sysmon",
       "kind": "sysmon",
       "enabled": true,
-      "x": 579,
-      "y": 18
+      "x": 498,
+      "y": 19
     },
     {
       "id": "w-tasks",
@@ -136,18 +143,42 @@
       "y": 24
     },
     {
-      "id": "w-battery",
-      "kind": "battery",
-      "enabled": false,
-      "x": 460,
-      "y": 170
-    },
-    {
       "id": "w-music",
       "kind": "music",
       "enabled": false,
       "x": 460,
       "y": 295
     }
-  ]
+  ],
+  "fontSizePreset": "md",
+  "appFontSizes": {
+    "terminal": 12,
+    "editor": 13,
+    "reader": 14
+  },
+  "windowAnimation": "spring",
+  "ecoAutoMinimalMotion": true,
+  "autoEcoEnabled": true,
+  "autoEcoThresholdPercent": 20,
+  "collapsedControlGroups": [],
+  "collapsedSettingsSidebar": false,
+  "dockAutoCollapse": false,
+  "focusTopBar": false,
+  "agentSecurity": {
+    "readOnlySafeMode": true,
+    "allowedTools": {},
+    "vfsPathLocks": [
+      "home:/Documents",
+      "home:/Notes",
+      "home:/Downloads"
+    ],
+    "redactSecrets": true,
+    "autoLockMinutes": 15,
+    "securityPreset": "guided"
+  },
+  "powerProfile": "balanced",
+  "ecoReduceBlur": true,
+  "ecoAutoHibernateIdle": true,
+  "autoRestoreBalancedOnAC": true,
+  "windowCloseAnimation": "genie"
 }

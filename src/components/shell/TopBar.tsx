@@ -6,19 +6,25 @@ import {
   Clipboard,
   Download,
   Keyboard,
+  Lock,
   LogOut,
   Music2,
   Pause,
   Play,
   Search,
+  Share2,
+  ShieldCheck,
   SlidersHorizontal,
   Square,
   Timer,
   Video,
+  X,
 } from 'lucide-react';
 import { adToBs, formatBsDate } from '../../lib/bsDate';
 import { formatBadgeCount, markAllNotificationsRead, markAppNotificationsRead } from '../../lib/notifications';
 import { agentBroker } from '../../services/agentBroker';
+import { antivirusService } from '../../services/antivirusService';
+import { CONTINUITY_TARGET_LABELS, continuityService } from '../../services/continuityService';
 import { nowPlayingService } from '../../services/nowPlayingService';
 import { formatDurationClock, timerService } from '../../services/timerService';
 import {
@@ -39,6 +45,7 @@ import { BatteryWidget } from '../BatteryWidget';
 import { ClockPanel } from './ClockPanel';
 import { ControlCenter } from './ControlCenter';
 import { MacMenuBar, type MacMenuId } from './MacMenuBar';
+import { PrivacyIndicators } from './PrivacyIndicators';
 import { WeatherWidget } from './WeatherWidget';
 
 interface TopBarProps {
@@ -133,15 +140,25 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [timerState, setTimerState] = useState(() => timerService.getState());
   const [nowPlaying, setNowPlaying] = useState(() => nowPlayingService.getSnapshot());
   const [agentState, setAgentState] = useState(() => agentBroker.getState());
+  const [avConfig, setAvConfig] = useState(() => antivirusService.getConfig());
+  const [lastThreats, setLastThreats] = useState(() => antivirusService.getScanHistory()[0]?.threatsFound ?? 0);
+  const [incomingHandoff, setIncomingHandoff] = useState(() => continuityService.getIncomingHandoff());
 
   useEffect(() => {
     const u1 = timerService.subscribe(() => setTimerState(timerService.getState()));
     const u2 = nowPlayingService.subscribe(() => setNowPlaying(nowPlayingService.getSnapshot()));
     const u3 = agentBroker.subscribe(() => setAgentState(agentBroker.getState()));
+    const u4 = antivirusService.subscribe(() => {
+      setAvConfig(antivirusService.getConfig());
+      setLastThreats(antivirusService.getScanHistory()[0]?.threatsFound ?? 0);
+    });
+    const u5 = continuityService.subscribe(() => setIncomingHandoff(continuityService.getIncomingHandoff()));
     return () => {
       u1();
       u2();
       u3();
+      u4();
+      u5();
     };
   }, []);
 
@@ -181,7 +198,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               e.stopPropagation();
               onOpenAbout();
             }}
-            className="flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-1.5 text-xs font-semibold tracking-tight transition-colors hover:bg-white/10 select-none"
+            className="flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-1.5 text-xs font-semibold tracking-tight transition-colors hover:bg-[var(--nos-fill-hover)] select-none"
             title="About nOS"
           >
             <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
@@ -229,14 +246,40 @@ export const TopBar: React.FC<TopBarProps> = ({
         )}
       </div>
 
-      {/* Right Zone: Agent Stop Pill + Now Playing + Spotlight + Grouped Quick Settings + Battery + Notifs + Clock + User */}
+      {/* Right Zone: Agent Stop + Continuity Pull + Now Playing + Security + Spotlight + Quick Settings */}
       <div className="flex shrink-0 items-center gap-1">
+        {incomingHandoff && (
+          <div className="hidden lg:flex h-7 items-center gap-1 rounded-lg border border-emerald-400/45 bg-emerald-500/15 pl-2 pr-1 text-[10.5px] font-medium text-[var(--nos-text-success)]">
+            <button
+              type="button"
+              onClick={() => {
+                onOpenApp(incomingHandoff.appId, incomingHandoff.args, { forceNewWindow: true });
+                continuityService.dismissIncoming();
+                onNotify(`Resumed "${incomingHandoff.title}" from Super Device.`, 'success');
+              }}
+              className="flex items-center gap-1 hover:underline"
+              title={`Resume ${incomingHandoff.title} handed off for ${CONTINUITY_TARGET_LABELS[incomingHandoff.target]}`}
+            >
+              <Share2 className="h-3 w-3 shrink-0" />
+              <span className="max-w-[115px] truncate">Pull: {incomingHandoff.title}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => continuityService.dismissIncoming()}
+              className="rounded p-0.5 text-[var(--nos-muted)] hover:text-[var(--nos-text)]"
+              aria-label="Dismiss Continuity Handoff"
+              title="Dismiss handoff"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        )}
         {(agentState.status === 'active' || agentState.status === 'paused') && agentState.activeSession && (
           <div
             className={`flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium ${
               agentState.status === 'paused'
-                ? 'border-amber-400/40 bg-amber-500/20 text-amber-200'
-                : 'border-rose-400/40 bg-rose-500/20 text-rose-200'
+                ? 'border-amber-500/40 bg-amber-500/18 text-[var(--nos-text-warning)]'
+                : 'border-rose-500/40 bg-rose-500/18 text-[var(--nos-text-danger)]'
             }`}
             role="status"
             aria-live="polite"
@@ -248,7 +291,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               <button
                 type="button"
                 onClick={() => agentBroker.resumeSession()}
-                className="rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] hover:bg-white/20"
+                className="rounded-md bg-[var(--nos-fill)] px-1.5 py-0.5 text-[10px] hover:bg-[var(--nos-fill-active)]"
                 title="Resume agent session"
               >
                 Resume
@@ -266,8 +309,9 @@ export const TopBar: React.FC<TopBarProps> = ({
             </button>
           </div>
         )}
+        <PrivacyIndicators onOpenApp={onOpenApp} />
         {nowPlaying.active && (
-          <div className="hidden md:flex h-7 items-center gap-1 rounded-lg border border-[var(--nos-border)] bg-white/[0.06] pl-1.5 pr-1 text-[11px] transition-colors hover:bg-white/10">
+          <div className="hidden md:flex h-7 items-center gap-1 rounded-lg border border-[var(--nos-border)] bg-[var(--nos-fill)] pl-1.5 pr-1 text-[11px] transition-colors hover:bg-[var(--nos-fill-hover)]">
             <button
               type="button"
               onClick={() => onOpenApp(nowPlaying.source, nowPlaying.path ? { path: nowPlaying.path } : undefined)}
@@ -275,9 +319,9 @@ export const TopBar: React.FC<TopBarProps> = ({
               title={`Open ${nowPlaying.source === 'music' ? 'Music Player' : 'Video Player'} — ${nowPlaying.title}`}
             >
               {nowPlaying.source === 'music' ? (
-                <Music2 className={`h-3 w-3 shrink-0 text-rose-300 ${nowPlaying.playing ? 'animate-pulse' : ''}`} />
+                <Music2 className="h-3 w-3 shrink-0 text-rose-500 dark:text-rose-300" />
               ) : (
-                <Video className={`h-3 w-3 shrink-0 text-violet-300 ${nowPlaying.playing ? 'animate-pulse' : ''}`} />
+                <Video className="h-3 w-3 shrink-0 text-violet-500 dark:text-violet-300" />
               )}
               <span className="truncate font-medium">{nowPlaying.title}</span>
             </button>
@@ -295,17 +339,41 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <button
           type="button"
+          onClick={() => onOpenApp('security', { tab: lastThreats > 0 ? 'antivirus' : 'overview' })}
+          className="relative flex h-7 w-7 items-center justify-center rounded-lg text-[var(--nos-muted)] transition-colors hover:bg-[var(--nos-fill-hover)] hover:text-[var(--nos-text)]"
+          title={
+            lastThreats > 0
+              ? `Security Guard (${lastThreats} alert(s) found)`
+              : avConfig.webShieldEnabled
+                ? 'Security Guard · Web Shield Active'
+                : 'Security Guard · Web Shield Paused'
+          }
+          aria-label="Open Hybrid Security Guard"
+        >
+          <ShieldCheck
+            className={`h-3.5 w-3.5 ${
+              lastThreats > 0
+                ? 'text-[var(--nos-text-danger)]'
+                : avConfig.webShieldEnabled
+                  ? 'text-[var(--nos-text-success)]'
+                  : 'text-[var(--nos-text-warning)]'
+            }`}
+          />
+        </button>
+
+        <button
+          type="button"
           onClick={(e) => {
             e.stopPropagation();
             onOpenPalette();
           }}
-          className="flex h-7 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--nos-border)] bg-white/5 px-2 text-[11px] text-[var(--nos-muted)] transition-[transform,background-color,color] duration-150 hover:bg-white/12 hover:text-[var(--nos-text)] active:scale-95 sm:px-2.5"
+          className="flex h-7 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--nos-border)] bg-[var(--nos-fill)] px-2 text-[11px] text-[var(--nos-muted)] transition-[transform,background-color,color] duration-150 hover:bg-[var(--nos-fill-hover)] hover:text-[var(--nos-text)] active:scale-95 sm:px-2.5"
           title="Spotlight Search (Ctrl/Cmd + K)"
           aria-label="Open Spotlight Search"
         >
           <Search className="h-3.5 w-3.5 shrink-0" />
           <span className="hidden sm:inline">Search</span>
-          <kbd className="hidden sm:inline font-mono-tabular opacity-70">⌘K</kbd>
+          <kbd className="hidden sm:inline font-mono-tabular opacity-75">⌘K</kbd>
         </button>
 
         <button
@@ -314,7 +382,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             e.stopPropagation();
             onOpenShortcuts();
           }}
-          className="hidden h-7 w-7 items-center justify-center rounded-lg text-[var(--nos-muted)] transition-[transform,background-color,color] duration-150 hover:bg-white/10 hover:text-[var(--nos-text)] active:scale-95 sm:flex"
+          className="hidden h-7 w-7 items-center justify-center rounded-lg text-[var(--nos-muted)] transition-[transform,background-color,color] duration-150 hover:bg-[var(--nos-fill-hover)] hover:text-[var(--nos-text)] active:scale-95 sm:flex"
           title="Keyboard Shortcuts (Ctrl/Cmd + / or ?)"
           aria-label="Keyboard Shortcuts"
         >
@@ -341,7 +409,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             className={`flex h-7 w-7 items-center justify-center rounded-lg transition-[transform,background-color,color] duration-150 active:scale-95 ${
               controlOpen
                 ? 'bg-[var(--nos-primary)]/20 text-[var(--nos-primary)]'
-                : 'text-[var(--nos-muted)] hover:bg-white/10 hover:text-[var(--nos-text)]'
+                : 'text-[var(--nos-muted)] hover:bg-[var(--nos-fill-hover)] hover:text-[var(--nos-text)]'
             }`}
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -350,6 +418,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             open={controlOpen}
             online={online}
             settings={settings}
+            focusedWindow={focusedWindow}
             installPrompt={installPrompt}
             isStandalone={isStandalone}
             onUpdateSettings={onUpdateSettings}
@@ -364,9 +433,16 @@ export const TopBar: React.FC<TopBarProps> = ({
           />
         </div>
 
-        <span className="hidden sm:inline-flex">
-          <BatteryWidget />
-        </span>
+        <BatteryWidget onSelectProfile={(p) => void onUpdateSettings({ powerProfile: p })} />
+        <button
+          type="button"
+          onClick={() => agentBroker.lockSession('Locked from Top Bar')}
+          className="hidden h-7 w-7 items-center justify-center rounded-lg text-[var(--nos-muted)] transition-colors hover:bg-[var(--nos-fill-hover)] hover:text-[var(--nos-text)] sm:flex"
+          title="Lock Session (Pauses AI Agents)"
+          aria-label="Lock Session"
+        >
+          <Lock className="h-3.5 w-3.5" />
+        </button>
 
         {/* Notifications */}
         <div className="relative" onClick={(e) => e.stopPropagation()}>
@@ -376,7 +452,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             className={`relative flex h-7 w-7 items-center justify-center rounded-lg transition-[transform,background-color,color] duration-150 active:scale-95 ${
               notifOpen
                 ? 'bg-[var(--nos-primary)]/20 text-[var(--nos-primary)]'
-                : 'text-[var(--nos-muted)] hover:bg-white/10 hover:text-[var(--nos-text)]'
+                : 'text-[var(--nos-muted)] hover:bg-[var(--nos-fill-hover)] hover:text-[var(--nos-text)]'
             }`}
             title="Notifications"
             aria-label={`Notifications (${totalUnread} unread)`}
@@ -430,7 +506,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                         onOpenApp(n.appId);
                       }}
                       className={`flex w-full items-start gap-2.5 rounded-xl p-2 text-left transition-colors ${
-                        n.read ? 'opacity-70 hover:bg-white/8' : 'bg-white/[0.06] hover:bg-white/12'
+                        n.read ? 'opacity-70 hover:bg-[var(--nos-fill)]' : 'bg-[var(--nos-fill)] hover:bg-[var(--nos-fill-hover)]'
                       }`}
                     >
                       <AppIconBadge appId={n.appId} size="xs" className="mt-0.5" />
@@ -459,7 +535,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             className={`flex h-7 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-[11px] font-medium transition-colors ${
               clockOpen
                 ? 'bg-[var(--nos-primary)]/20 text-[var(--nos-primary)]'
-                : 'text-[var(--nos-text)] hover:bg-white/10'
+                : 'text-[var(--nos-text)] hover:bg-[var(--nos-fill-hover)]'
             }`}
             title="Clock, Calendar (AD + BS), Regions & Focus Timer"
           >
@@ -494,7 +570,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             onClick={onToggleUserMenu}
             aria-label="Account menu"
             className={`flex h-7 items-center gap-1.5 whitespace-nowrap rounded-lg px-1.5 text-[11px] font-medium transition-colors sm:px-2 ${
-              userMenuOpen ? 'bg-white/18' : 'bg-white/8 hover:bg-white/14'
+              userMenuOpen ? 'bg-[var(--nos-fill-active)]' : 'bg-[var(--nos-fill)] hover:bg-[var(--nos-fill-hover)]'
             }`}
           >
             <span className="hidden lg:inline">{user.displayName}</span>
@@ -515,21 +591,36 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenApp('settings', { tab: 'account' })}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 hover:bg-white/10"
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 hover:bg-[var(--nos-fill-hover)]"
                 >
                   <span>Avatar, Account &amp; Security</span>
                 </button>
                 <button
                   type="button"
+                  onClick={() => onOpenApp('security', { tab: 'sensors' })}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 hover:bg-[var(--nos-fill-hover)]"
+                >
+                  <span>Security &amp; Privacy Guard</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => agentBroker.lockSession('Locked from User Menu')}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 hover:bg-[var(--nos-fill-hover)]"
+                >
+                  <span>Lock Session</span>
+                  <Lock className="h-3.5 w-3.5 opacity-70" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => onOpenApp('settings', { tab: 'region' })}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 hover:bg-white/10"
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 hover:bg-[var(--nos-fill-hover)]"
                 >
                   <span>Date &amp; Time</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => onOpenApp('taskmgr')}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 hover:bg-white/10"
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 hover:bg-[var(--nos-fill-hover)]"
                 >
                   <span>Task Manager &amp; HAL</span>
                   <Activity className="h-3.5 w-3.5 opacity-70" />
@@ -537,7 +628,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <button
                   type="button"
                   onClick={onOpenClipboard}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 hover:bg-white/10"
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 hover:bg-[var(--nos-fill-hover)]"
                 >
                   <span>Clipboard History</span>
                   <Clipboard className="h-3.5 w-3.5 opacity-70" />
@@ -545,7 +636,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <button
                   type="button"
                   onClick={onOpenShortcuts}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 hover:bg-white/10"
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 hover:bg-[var(--nos-fill-hover)]"
                 >
                   <span>Keyboard Shortcuts</span>
                   <Keyboard className="h-3.5 w-3.5 opacity-70" />
@@ -554,7 +645,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   <button
                     type="button"
                     onClick={onTriggerInstall}
-                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 hover:bg-white/10"
+                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 hover:bg-[var(--nos-fill-hover)]"
                   >
                     <span>Install nOS App</span>
                     <Download className="h-3.5 w-3.5 opacity-70" />
@@ -569,7 +660,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   onClick={() => {
                     void onSignOut();
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-red-400 hover:bg-red-500/15"
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-[var(--nos-text-danger)] hover:bg-red-500/15"
                 >
                   <LogOut className="h-3.5 w-3.5" />
                   Sign Out

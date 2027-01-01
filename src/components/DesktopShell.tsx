@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, Upload, WifiOff } from 'lucide-react';
 import { APP_MAP, findAppForFile } from '../lib/apps';
-import { buildSeedPalette, extractSeedFromWallpaper } from '../lib/colorExtract';
+import { extractSeedFromWallpaper } from '../lib/colorExtract';
+import { buildSystemColorTokens } from '../lib/colorTokens';
 import { setNativeAppBadge } from '../lib/nativeDevices';
 import { appendOsNotification, markAppNotificationsRead, getUnreadCountByApp } from '../lib/notifications';
-import { getExpressionCssVars } from '../lib/physics';
+import { computeMotionSystemVars } from '../lib/physics';
 import { loadRecentFiles, recordRecentFile } from '../lib/recents';
 import { playOsSound, type SoundKind } from '../lib/sound';
 import { NOS_VERSION } from '../lib/staticMode';
@@ -26,13 +27,18 @@ import { runViewTransition } from '../lib/viewTransition';
 import { THEME_META_COLORS, isLightTheme } from '../lib/themes';
 import {
   clampBackdropBlur,
+  clampWorkspaceIndex,
   computeDesktopIconRows,
   computeSnapBounds,
   getMruWindowIds,
 } from '../lib/windowManager';
 import { useWindowManager } from '../hooks/useWindowManager';
+import { resolveFontScale } from '../lib/securityPolicy';
 import { agentBroker } from '../services/agentBroker';
+import { antivirusService } from '../services/antivirusService';
+import { batteryService } from '../services/batteryService';
 import { clipboardService } from '../services/clipboardService';
+import { CONTINUITY_TARGET_LABELS, continuityService } from '../services/continuityService';
 import { nativeKernel } from '../services/kernel';
 import { pwaStore } from '../services/pwaStore';
 import { realtimeClient } from '../services/realtimeClient';
@@ -40,8 +46,10 @@ import { remoteBridge, type RemoteBridgeState } from '../services/remoteBridge';
 import { timerService } from '../services/timerService';
 import { workflowService } from '../services/workflowService';
 import { AgentConsentOverlay } from './shell/AgentConsentOverlay';
+import { SessionLockScreen } from './shell/SessionLockScreen';
 import type {
   AppId,
+  ContinuityTarget,
   OsNotificationItem,
   PublicUser,
   RecentFileEntry,
@@ -50,6 +58,7 @@ import type {
   ToastItem,
   UserSettings,
   VfsEntry,
+  WindowState,
   WindowThumbnail,
   WrappedPwaPackage,
 } from '../types/os';
@@ -65,6 +74,7 @@ import { Dock } from './shell/Dock';
 import { OfflineIndicator } from './shell/OfflineIndicator';
 import { ShortcutsModal } from './shell/ShortcutsModal';
 import { SnapPreviewGhost } from './shell/SnapPreviewGhost';
+import { StageManagerRail } from './shell/StageManagerRail';
 import { TopBar } from './shell/TopBar';
 import { type MacMenuId } from './shell/MacMenuBar';
 import { WindowSwitcher } from './shell/WindowSwitcher';
@@ -148,8 +158,69 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   const [wrappedApps, setWrappedApps] = useState<WrappedPwaPackage[]>(() => pwaStore.list());
   const [minimizingIds, setMinimizingIds] = useState<Record<string, boolean>>({});
   const [restoringIds, setRestoringIds] = useState<Record<string, boolean>>({});
+  const [closingIds, setClosingIds] = useState<Record<string, boolean>>({});
+  const [sessionLocked, setSessionLocked] = useState(() => agentBroker.getState().sessionLocked);
   const [bounceAppId, setBounceAppId] = useState<AppId | null>(null);
   const prevMinimizedRef = useRef<Record<string, boolean>>({});
+  const lastActivityRef = useRef<number>(Date.now());
+
+  useEffect(() => {
+    return agentBroker.subscribe(() => setSessionLocked(agentBroker.getState().sessionLocked));
+  }, []);
+
+  useEffect(() => {
+    if (settings.agentSecurity) {
+      agentBroker.setPolicy(settings.agentSecurity);
+    }
+  }, [settings.agentSecurity]);
+
+  const [activePowerProfile, setActivePowerProfile] = useState(() => nativeKernel.getPowerProfile());
+
+  useEffect(() => {
+    return nativeKernel.subscribe(() => setActivePowerProfile(nativeKernel.getPowerProfile()));
+  }, []);
+
+  useEffect(() => {
+    if (settings.powerProfile) {
+      nativeKernel.setPowerProfile(settings.powerProfile);
+    }
+  }, [settings.powerProfile]);
+
+  useEffect(() => {
+    batteryService.configureAutoEco(
+      settings.autoEcoEnabled !== false,
+      settings.autoEcoThresholdPercent ?? 20,
+      {
+        autoRestoreOnAC: settings.autoRestoreBalancedOnAC !== false,
+        autoHibernateIdle: settings.ecoAutoHibernateIdle !== false,
+      }
+    );
+  }, [
+    settings.autoEcoEnabled,
+    settings.autoEcoThresholdPercent,
+    settings.autoRestoreBalancedOnAC,
+    settings.ecoAutoHibernateIdle,
+  ]);
+
+  useEffect(() => {
+    const mins = settings.agentSecurity?.autoLockMinutes ?? 0;
+    if (!mins || mins <= 0) return;
+    const markActive = () => {
+      lastActivityRef.current = Date.now();
+    };
+    window.addEventListener('pointerdown', markActive, { passive: true });
+    window.addEventListener('keydown', markActive, { passive: true });
+    const timer = window.setInterval(() => {
+      if (!agentBroker.getState().sessionLocked && Date.now() - lastActivityRef.current >= mins * 60_000) {
+        agentBroker.lockSession(`Idle for ${mins} minutes`);
+      }
+    }, 15_000);
+    return () => {
+      window.removeEventListener('pointerdown', markActive);
+      window.removeEventListener('keydown', markActive);
+      window.clearInterval(timer);
+    };
+  }, [settings.agentSecurity?.autoLockMinutes]);
 
   const switcherOpenRef = useRef(switcherState.open);
   const toastTimersRef = useRef<number[]>([]);
@@ -281,6 +352,39 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
     [settings.reducedMotion, wm]
   );
 
+  const handleAnimatedClose = useCallback(
+    (id: string) => {
+      if (settings.reducedMotion || settings.windowAnimation === 'instant') {
+        wm.closeWindow(id);
+        return;
+      }
+      setClosingIds((prev) => {
+        if (prev[id]) return prev;
+        return { ...prev, [id]: true };
+      });
+      const ecoDowngrade =
+        settings.ecoAutoMinimalMotion !== false && nativeKernel.getPowerProfile() === 'eco';
+      const preferred = settings.windowCloseAnimation || 'genie';
+      const useGenie = wm.layoutMode !== 'mobile' && !ecoDowngrade && preferred === 'genie';
+      const delayMs = useGenie ? 295 : 200;
+      window.setTimeout(() => {
+        wm.closeWindow(id);
+        setClosingIds((prev) => {
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+      }, delayMs);
+    },
+    [
+      settings.ecoAutoMinimalMotion,
+      settings.reducedMotion,
+      settings.windowAnimation,
+      settings.windowCloseAnimation,
+      wm,
+    ]
+  );
+
   // Sync open windows into the nOS Kernel PCB table & trigger genie restore animations
   useEffect(() => {
     nativeKernel.syncWindowProcesses(
@@ -355,12 +459,22 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
     root.classList.toggle('dark', !light);
     root.style.colorScheme = light ? 'light' : 'dark';
     root.setAttribute('data-glass', settings.glassMode);
+    root.setAttribute('data-shell-profile', settings.shellProfile || 'hybrid');
+    root.setAttribute('data-continuity', settings.continuityTarget || 'desktop');
     root.setAttribute('data-physics', settings.physicsPreset || 'expressive');
+    root.setAttribute('data-expression', settings.motionExpression || 'expressive');
+    root.setAttribute('data-emotion', settings.motionEmotion || 'focused');
     root.classList.toggle('nos-reduced-motion', Boolean(settings.reducedMotion));
 
     const clampedBlur = clampBackdropBlur(settings.backdropBlurPx);
-    if (clampedBlur !== undefined) {
-      document.documentElement.style.setProperty('--nos-blur', `${clampedBlur}px`);
+    const ecoBlurCap =
+      activePowerProfile === 'eco' && settings.ecoReduceBlur !== false ? 8 : undefined;
+    const effectiveBlur =
+      ecoBlurCap !== undefined
+        ? Math.min(clampedBlur ?? 18, ecoBlurCap)
+        : clampedBlur;
+    if (effectiveBlur !== undefined) {
+      document.documentElement.style.setProperty('--nos-blur', `${effectiveBlur}px`);
     } else {
       document.documentElement.style.removeProperty('--nos-blur');
     }
@@ -381,12 +495,14 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
       rootStyle.removeProperty('--nos-glass-strong-alpha');
     }
 
-    // Motion Expression & Speed multiplier CSS vars
-    const exprVars = getExpressionCssVars(
-      settings.physicsPreset || 'expressive',
-      settings.motionExpression || 'expressive',
-      settings.motionSpeed ?? 1
-    );
+    // Motion Physics, Emotion, Expression & Speed CSS vars
+    const exprVars = computeMotionSystemVars({
+      presetId: settings.physicsPreset || 'expressive',
+      expression: settings.motionExpression || 'expressive',
+      emotion: settings.motionEmotion || 'focused',
+      speed: settings.motionSpeed ?? 1,
+      reducedMotion: Boolean(settings.reducedMotion),
+    });
     for (const [k, v] of Object.entries(exprVars)) {
       rootStyle.setProperty(k, v);
     }
@@ -407,13 +523,26 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
     const nightAlpha = nightOn ? (nightStrength / 100) * 0.28 : 0;
     document.documentElement.style.setProperty('--nos-night-alpha', nightAlpha.toFixed(3));
 
-    // UI Scale & Accessibility
-    const scale = Math.min(1.25, Math.max(0.9, (settings.uiScale ?? 100) / 100));
+    // UI Scale, XS–XXL Font Scale & Per-App Typography
+    const scale = Math.min(1.25, Math.max(0.88, (settings.uiScale ?? 100) / 100));
+    const fontScale = resolveFontScale(settings.fontSizePreset, 100);
     document.documentElement.style.setProperty('--nos-ui-scale', scale.toFixed(2));
-    document.documentElement.classList.toggle('nos-ui-scaled', Math.abs(scale - 1) > 0.005);
+    document.documentElement.style.setProperty('--nos-font-scale', fontScale.toFixed(3));
+    document.documentElement.style.setProperty('--nos-terminal-font', `${settings.appFontSizes?.terminal ?? 12}px`);
+    document.documentElement.style.setProperty('--nos-editor-font', `${settings.appFontSizes?.editor ?? 13}px`);
+    document.documentElement.style.setProperty('--nos-reader-font', `${settings.appFontSizes?.reader ?? 14}px`);
+    document.documentElement.classList.toggle(
+      'nos-ui-scaled',
+      Math.abs(scale - 1) > 0.005 || Math.abs(fontScale - 1) > 0.005
+    );
     document.documentElement.classList.toggle('nos-high-contrast', Boolean(settings.accessibility?.highContrast));
     document.documentElement.classList.toggle('nos-large-text', Boolean(settings.accessibility?.largeText));
     document.documentElement.classList.toggle('nos-bold-text', Boolean(settings.accessibility?.boldText));
+    document.documentElement.classList.toggle('nos-focus-topbar', Boolean(settings.focusTopBar));
+    document.documentElement.classList.toggle(
+      'nos-dock-collapsed',
+      typeof window !== 'undefined' && window.innerWidth >= 768 && Boolean(settings.dockAutoCollapse)
+    );
 
     // Pointer & Keyboard Focus preferences
     document.documentElement.setAttribute('data-pointer', settings.mouse?.pointerSize || 'normal');
@@ -441,58 +570,73 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
     settings.glassOpacity,
     settings.physicsPreset,
     settings.motionExpression,
+    settings.motionEmotion,
     settings.motionSpeed,
     settings.reducedMotion,
     settings.backdropBlurPx,
+    settings.ecoReduceBlur,
+    activePowerProfile,
     settings.brightness,
     settings.nightLight,
     settings.nightLightStrength,
     settings.uiScale,
+    settings.fontSizePreset,
+    settings.appFontSizes,
+    settings.focusTopBar,
+    settings.dockAutoCollapse,
     settings.accessibility,
     settings.mouse?.pointerSize,
     settings.keyboard?.focusOutline,
     settings.printer,
+    settings.shellProfile,
+    settings.continuityTarget,
   ]);
 
-  // Dynamic Seed Color Extraction from Wallpaper or Custom Seed (Android Material You style)
+  // Unified Color Tokenization & Dynamic Seed Application across all 9 themes
   useEffect(() => {
     const rootStyle = document.documentElement.style;
     const mode = settings.seedMode || 'theme';
-    const isLight = isLightTheme(settings.theme);
+    const highContrast = Boolean(settings.accessibility?.highContrast);
+    const emotion = settings.motionEmotion || 'focused';
     let cancelled = false;
 
-    const clearSeed = () => {
-      rootStyle.removeProperty('--nos-primary');
-      rootStyle.removeProperty('--nos-accent');
-      rootStyle.removeProperty('--nos-glow-rgb');
-      rootStyle.removeProperty('--nos-primary-fg');
-    };
-
-    const applySeed = (p: { primary: string; accent: string; glowRgb: string; primaryFg: string }) => {
-      rootStyle.setProperty('--nos-primary', p.primary);
-      rootStyle.setProperty('--nos-accent', p.accent);
-      rootStyle.setProperty('--nos-glow-rgb', p.glowRgb);
-      rootStyle.setProperty('--nos-primary-fg', p.primaryFg);
+    const applyTokens = (seedHex?: string) => {
+      const tokens = buildSystemColorTokens({
+        theme: settings.theme,
+        seedHex,
+        highContrast,
+        emotion,
+      });
+      for (const [k, v] of Object.entries(tokens.cssVars)) {
+        rootStyle.setProperty(k, v);
+      }
     };
 
     if (mode === 'theme') {
-      clearSeed();
+      applyTokens(undefined);
       return;
     }
 
     if (mode === 'custom' && settings.seedColor) {
-      applySeed(buildSeedPalette(settings.seedColor, isLight));
+      applyTokens(settings.seedColor);
       return;
     }
 
     void extractSeedFromWallpaper(settings.wallpaper, settings.theme).then((palette) => {
-      if (!cancelled) applySeed(palette);
+      if (!cancelled) applyTokens(palette.seedHex);
     });
 
     return () => {
       cancelled = true;
     };
-  }, [settings.seedMode, settings.seedColor, settings.wallpaper, settings.theme]);
+  }, [
+    settings.seedMode,
+    settings.seedColor,
+    settings.wallpaper,
+    settings.theme,
+    settings.accessibility?.highContrast,
+    settings.motionEmotion,
+  ]);
 
   // Connect authenticated WebSocket hub & remote mirroring bridge
   useEffect(() => {
@@ -696,8 +840,26 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
             try {
               const file = await handle.getFile();
               const buf = await file.arrayBuffer();
+              const decision = await antivirusService.scanIncomingPayload(
+                file.name,
+                buf,
+                'launchQueue',
+                'home:/Documents'
+              );
+              if (!decision.allowed) {
+                playSound('error');
+                notify(
+                  `File Shield quarantined "${file.name}" (${decision.scan.riskLevel.toUpperCase()}).`,
+                  'error',
+                  'security'
+                );
+                continue;
+              }
               const dest = joinVfsPath('home:/Documents', file.name);
               await vfsWriteBuffer(dest, buf);
+              if (decision.warned) {
+                notify(`Opened "${file.name}" with low/medium heuristic warning.`, 'warning', 'security');
+              }
               const appId = findAppForFile(file.name);
               recordRecent(dest, appId);
               openApp(appId, { path: dest });
@@ -823,6 +985,14 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
         notify('All window bounds reset.', 'info');
         return;
       }
+      if (e.altKey && e.shiftKey && wm.layoutMode !== 'mobile') {
+        const digitMatch = /^Digit([1-4])$/.exec(e.code || '');
+        if (digitMatch) {
+          e.preventDefault();
+          wm.switchWorkspace(Number(digitMatch[1]));
+          return;
+        }
+      }
       if (e.altKey && e.shiftKey && e.key.toLowerCase() === 'n' && wm.focusedWindow) {
         e.preventDefault();
         openApp(wm.focusedWindow.appId, undefined, { forceNewWindow: true });
@@ -852,7 +1022,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
           wm.toggleMaximize(wm.focusedWindow.id);
         } else if (e.key.toLowerCase() === 'w') {
           e.preventDefault();
-          wm.closeWindow(wm.focusedWindow.id);
+          handleAnimatedClose(wm.focusedWindow.id);
         }
       }
     };
@@ -876,11 +1046,12 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [closeOverlays, notify, openApp, wm]);
+  }, [closeOverlays, handleAnimatedClose, notify, openApp, wm]);
 
   // Global host OS drag-and-drop file upload into home:/Documents/
   const handleGlobalDrop = async (files: FileList) => {
     let ok = 0;
+    let blocked = 0;
     for (const file of Array.from(files)) {
       if (file.size > 12 * 1024 * 1024) {
         notify(`Skipped "${file.name}" (over 12 MB limit).`, 'warning');
@@ -888,19 +1059,58 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
       }
       try {
         const buf = await file.arrayBuffer();
+        const decision = await antivirusService.scanIncomingPayload(
+          file.name,
+          buf,
+          'drop',
+          'home:/Documents'
+        );
+        if (!decision.allowed) {
+          blocked += 1;
+          notify(
+            `File Shield quarantined "${file.name}" (${decision.scan.riskLevel.toUpperCase()}).`,
+            'error',
+            'security'
+          );
+          continue;
+        }
         const dest = joinVfsPath('home:/Documents', file.name);
         await vfsWriteBuffer(dest, buf);
         recordRecent(dest, findAppForFile(file.name));
         ok += 1;
+        if (decision.warned) {
+          notify(`"${file.name}" saved with low/medium heuristic warning.`, 'warning', 'security');
+        }
       } catch (err) {
         notify(err instanceof Error ? err.message : `Upload failed for ${file.name}.`, 'error');
       }
     }
-    if (ok > 0) {
+    if (blocked > 0 && ok === 0) {
+      playSound('error');
+    } else if (ok > 0) {
       playSound('sync');
-      notify(`Imported ${ok} file(s) into home:/Documents/`, 'success', 'files');
+      notify(`Imported ${ok} verified file(s) into home:/Documents/`, 'success', 'files');
     }
   };
+
+  const handleHandoffWindow = useCallback(
+    (win: WindowState, target: ContinuityTarget) => {
+      continuityService.sendHandoff({
+        appId: win.appId,
+        title: win.title,
+        args: win.args,
+        target,
+        sourceProfile: settings.shellProfile,
+      });
+      playSound('sync');
+      notify(
+        `Super Device handoff ready: "${win.title}" -> ${CONTINUITY_TARGET_LABELS[target]}.`,
+        'success',
+        'settings'
+      );
+    },
+    [notify, playSound, settings.shellProfile]
+  );
 
   // Desktop VFS helpers
   const openDesktopFolderModal = () => {
@@ -1126,9 +1336,9 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
         onResetAllBounds={wm.resetAllBounds}
         onSnapWindow={wm.snapWindow}
         onPreviewSnapZone={setHoverSnapZone}
-        onMinimizeWindow={wm.minimizeWindow}
+        onMinimizeWindow={handleAnimatedMinimize}
         onToggleMaximize={wm.toggleMaximize}
-        onCloseWindow={wm.closeWindow}
+        onCloseWindow={handleAnimatedClose}
         onOpenApp={openApp}
         onUpdateSettings={applyThemeSettings}
         onSetNotifications={setNotifications}
@@ -1200,7 +1410,20 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
           />
         )}
 
+        {!isMobile && settings.stageManagerEnabled && (
+          <StageManagerRail
+            windows={wm.windows}
+            focusedId={wm.focusedId}
+            activeWorkspace={wm.activeWorkspace}
+            onFocusWindow={wm.focusWindow}
+            onMinimizeWindow={handleAnimatedMinimize}
+            onCloseWindow={handleAnimatedClose}
+            onTileWindows={wm.tileVisibleWindows}
+          />
+        )}
+
         {wm.windows.map((win) => {
+          if (clampWorkspaceIndex(win.workspace) !== wm.activeWorkspace) return null;
           if (win.minimized && !minimizingIds[win.id]) return null;
           return (
             <WindowFrame
@@ -1211,6 +1434,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
               isInteracting={wm.interactingWindowId === win.id}
               isMinimizing={Boolean(minimizingIds[win.id])}
               isRestoring={Boolean(restoringIds[win.id])}
+              isClosing={Boolean(closingIds[win.id])}
               layoutMode={wm.layoutMode}
               user={user}
               settings={settings}
@@ -1222,11 +1446,14 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
               onStartResize={wm.handleStartResize}
               onOpenApp={openApp}
               onSnap={wm.snapWindow}
+              onMoveToWorkspace={wm.moveWindowToWorkspace}
+              onHandoffWindow={handleHandoffWindow}
               onPreviewSnapZone={setHoverSnapZone}
               onMinimize={handleAnimatedMinimize}
               onToggleMaximize={wm.toggleMaximize}
-              onClose={wm.closeWindow}
+              onClose={handleAnimatedClose}
               onResetBounds={wm.resetWindowBounds}
+              onTileWindows={wm.tileVisibleWindows}
               onTitleChange={wm.setTitle}
               onWindowError={wm.handleWindowError}
               onWindowRecover={wm.handleWindowRecover}
@@ -1320,6 +1547,14 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
           setWidgetsOpen(true);
         }}
         onOpenTrash={() => openApp('files', { path: 'home:/.Trash' })}
+        onHandoffFocused={() => {
+          if (!wm.focusedWindow) return;
+          const target: ContinuityTarget =
+            settings.continuityTarget && settings.continuityTarget !== 'desktop'
+              ? settings.continuityTarget
+              : 'tablet';
+          handleHandoffWindow(wm.focusedWindow, target);
+        }}
         onDropToTrash={async (path) => {
           try {
             await vfsMoveToTrash(path);
@@ -1382,9 +1617,16 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
         open={paletteOpen}
         query={paletteQuery}
         recentFiles={recentFiles}
+        activeWorkspace={wm.activeWorkspace}
+        autoTilingEnabled={Boolean(settings.autoTilingEnabled)}
+        shellProfile={settings.shellProfile || 'hybrid'}
+        focusedWindow={wm.focusedWindow}
         onQueryChange={setPaletteQuery}
         onClose={() => setPaletteOpen(false)}
         onOpenApp={openApp}
+        onSwitchWorkspace={wm.switchWorkspace}
+        onToggleAutoTiling={() => void applyThemeSettings({ autoTilingEnabled: !settings.autoTilingEnabled })}
+        onSendHandoff={handleHandoffWindow}
         onTileWindows={wm.tileVisibleWindows}
         onResetAllBounds={wm.resetAllBounds}
         onOpenShortcuts={() => setShortcutsOpen(true)}
@@ -1401,6 +1643,15 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
 
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <AgentConsentOverlay />
+      <SessionLockScreen
+        locked={sessionLocked}
+        user={user}
+        settings={settings}
+        onUnlock={() => {
+          lastActivityRef.current = Date.now();
+          agentBroker.unlockSession();
+        }}
+      />
 
       {aboutOpen && (
         <div
@@ -1414,7 +1665,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
             onClick={(e) => e.stopPropagation()}
             className="nos-glass-strong nos-panel-enter w-full max-w-sm rounded-3xl p-6 text-center shadow-2xl"
           >
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--nos-primary)] text-[#06101f] shadow-lg">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--nos-primary)] text-[var(--nos-primary-fg)] shadow-lg">
               <svg viewBox="0 0 24 24" className="h-8 w-8" aria-hidden="true">
                 <path
                   d="M6.5 17.5v-11l11 11v-11"

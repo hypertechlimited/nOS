@@ -5,8 +5,10 @@ import { applyWaitingSwUpdate, subscribeSwUpdates, type SwUpdateState } from '..
 import {
   clampBoundsToWorkspace,
   clampDraggedPosition,
+  clampWorkspaceIndex,
   clearSessionSnapshot,
   compactZOrder,
+  computeAutoTileBounds,
   computeResizedBounds,
   computeSnapDetachPosition,
   detectSnapZone,
@@ -82,6 +84,10 @@ export function useWindowManager({
 
   const [windows, setWindows] = useState<WindowState[]>(initialSession.windows);
   const [focusedId, setFocusedId] = useState<string | null>(initialSession.focusedId);
+  const [activeWorkspace, setActiveWorkspace] = useState<number>(() => {
+    const focused = initialSession.windows.find((w) => w.id === initialSession.focusedId);
+    return clampWorkspaceIndex(focused?.workspace);
+  });
   const [healthMap, setHealthMap] = useState<Record<string, WindowHealthEntry>>({});
   const [longTaskStats, setLongTaskStats] = useState<{ count: number; lastMs: number }>({ count: 0, lastMs: 0 });
   const [swState, setSwState] = useState<SwUpdateState>({ updateReady: false, version: null });
@@ -91,10 +97,12 @@ export function useWindowManager({
   const zCounter = useRef(Math.max(10, initialSession.maxZ));
   const windowsRef = useRef<WindowState[]>(windows);
   const focusedIdRef = useRef<string | null>(focusedId);
+  const activeWorkspaceRef = useRef<number>(activeWorkspace);
   const workspaceSizeRef = useRef(workspaceSize);
   const layoutModeRef = useRef<LayoutMode>(layoutMode);
   const prevLayoutRef = useRef<LayoutMode>(layoutMode);
   const snapPreviewRef = useRef<SnapPreviewZone>(null);
+  const autoTilingRef = useRef<boolean>(Boolean(settings.autoTilingEnabled));
   const dragRafRef = useRef(0);
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const dragRef = useRef<{
@@ -120,12 +128,45 @@ export function useWindowManager({
   }, [focusedId]);
 
   useEffect(() => {
+    activeWorkspaceRef.current = activeWorkspace;
+  }, [activeWorkspace]);
+
+  useEffect(() => {
     workspaceSizeRef.current = workspaceSize;
   }, [workspaceSize]);
 
   useEffect(() => {
     layoutModeRef.current = layoutMode;
   }, [layoutMode]);
+
+  useEffect(() => {
+    autoTilingRef.current = Boolean(settings.autoTilingEnabled);
+  }, [settings.autoTilingEnabled]);
+
+  const applyAutoTileToList = useCallback((list: WindowState[], ws: number): WindowState[] => {
+    if (!autoTilingRef.current || layoutModeRef.current === 'mobile') return list;
+    const { width: wsW, height: wsH } = workspaceSizeRef.current;
+    const boundsMap = computeAutoTileBounds(list, ws, wsW, wsH);
+    if (Object.keys(boundsMap).length === 0) return list;
+    return list.map((w) => {
+      const b = boundsMap[w.id];
+      if (!b) return w;
+      return {
+        ...w,
+        x: b.x,
+        y: b.y,
+        width: b.width,
+        height: b.height,
+        maximized: false,
+        snapped: 'none',
+      };
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!settings.autoTilingEnabled || layoutMode === 'mobile') return;
+    setWindows((prev) => applyAutoTileToList(prev, activeWorkspaceRef.current));
+  }, [settings.autoTilingEnabled, layoutMode, workspaceSize.width, workspaceSize.height, applyAutoTileToList]);
 
   const playSound = useCallback(
     (kind: SoundKind) => {
@@ -296,10 +337,17 @@ export function useWindowManager({
       const current = windowsRef.current;
       const target = current.find((w) => w.id === id);
       if (!target) return;
+      const targetWs = clampWorkspaceIndex(target.workspace);
+      if (targetWs !== activeWorkspaceRef.current) {
+        setActiveWorkspace(targetWs);
+      }
       const { list, z } = allocateZ(current);
       const now = Date.now();
+      const updated = list.map((w) =>
+        w.id === id ? { ...w, zIndex: z, minimized: false, lastFocusedAt: now } : w
+      );
       setFocusedId(id);
-      setWindows(list.map((w) => (w.id === id ? { ...w, zIndex: z, minimized: false, lastFocusedAt: now } : w)));
+      setWindows(applyAutoTileToList(updated, targetWs));
       onAppFocused?.(target.appId);
       setHealthMap((prev) => {
         const entry = prev[id];
@@ -307,7 +355,53 @@ export function useWindowManager({
         return { ...prev, [id]: { ...entry, status: 'nominal' } };
       });
     },
-    [allocateZ, onAppFocused]
+    [allocateZ, applyAutoTileToList, onAppFocused]
+  );
+
+  const switchWorkspace = useCallback(
+    (ws: number) => {
+      const nextWs = clampWorkspaceIndex(ws);
+      setActiveWorkspace(nextWs);
+      const top = windowsRef.current
+        .filter((w) => !w.minimized && clampWorkspaceIndex(w.workspace) === nextWs)
+        .sort((a, b) => b.zIndex - a.zIndex)[0];
+      setFocusedId(top?.id || null);
+      if (autoTilingRef.current) {
+        setWindows((prev) => applyAutoTileToList(prev, nextWs));
+      }
+      onAnnounce(`Switched to Workspace ${nextWs}`);
+    },
+    [applyAutoTileToList, onAnnounce]
+  );
+
+  const moveWindowToWorkspace = useCallback(
+    (id: string, targetWs: number, opts?: { follow?: boolean }) => {
+      const nextWs = clampWorkspaceIndex(targetWs);
+      const current = windowsRef.current;
+      const target = current.find((w) => w.id === id);
+      if (!target) return;
+      const oldWs = clampWorkspaceIndex(target.workspace);
+      if (oldWs === nextWs) return;
+
+      let nextList = current.map((w) => (w.id === id ? { ...w, workspace: nextWs } : w));
+      if (autoTilingRef.current) {
+        nextList = applyAutoTileToList(nextList, oldWs);
+        nextList = applyAutoTileToList(nextList, nextWs);
+      }
+      setWindows(nextList);
+
+      if (opts?.follow) {
+        setActiveWorkspace(nextWs);
+        setFocusedId(id);
+      } else if (focusedIdRef.current === id) {
+        const remainingTop = nextList
+          .filter((w) => !w.minimized && clampWorkspaceIndex(w.workspace) === activeWorkspaceRef.current)
+          .sort((a, b) => b.zIndex - a.zIndex)[0];
+        setFocusedId(remainingTop?.id || null);
+      }
+      onNotify(`Moved ${target.title} to Workspace ${nextWs}.`, 'info');
+    },
+    [applyAutoTileToList, onNotify]
   );
 
   const openApp = useCallback(
@@ -322,22 +416,28 @@ export function useWindowManager({
       }
 
       const current = windowsRef.current;
+      const curWs = activeWorkspaceRef.current;
       const shouldReuse = !opts?.forceNewWindow && (!args?.path || appId === 'textpad');
       if (shouldReuse) {
-        const existing = current
-          .filter((w) => w.appId === appId)
-          .sort((a, b) => b.zIndex - a.zIndex)[0];
+        const existing =
+          current
+            .filter((w) => w.appId === appId && clampWorkspaceIndex(w.workspace) === curWs)
+            .sort((a, b) => b.zIndex - a.zIndex)[0] ??
+          current
+            .filter((w) => w.appId === appId)
+            .sort((a, b) => b.zIndex - a.zIndex)[0];
         if (existing) {
+          const targetWs = clampWorkspaceIndex(existing.workspace);
+          if (targetWs !== curWs) setActiveWorkspace(targetWs);
           const { list, z } = allocateZ(current);
           const now = Date.now();
-          setFocusedId(existing.id);
-          setWindows(
-            list.map((w) =>
-              w.id === existing.id
-                ? { ...w, minimized: false, zIndex: z, lastFocusedAt: now, args: args ? { ...args } : w.args }
-                : w
-            )
+          const updated = list.map((w) =>
+            w.id === existing.id
+              ? { ...w, minimized: false, zIndex: z, lastFocusedAt: now, args: args ? { ...args } : w.args }
+              : w
           );
+          setFocusedId(existing.id);
+          setWindows(applyAutoTileToList(updated, targetWs));
           onAnnounce(`Focused ${existing.title}`);
           return;
         }
@@ -371,6 +471,7 @@ export function useWindowManager({
         minimized: false,
         maximized: layoutMode === 'mobile' || (wsW < 640 && def.defaultSize.width >= wsW - 24),
         snapped: 'none',
+        workspace: curWs,
         openedAt: now,
         lastFocusedAt: now,
         crashCount: 0,
@@ -379,10 +480,10 @@ export function useWindowManager({
       };
 
       setFocusedId(fresh.id);
-      setWindows([...list, fresh]);
+      setWindows(applyAutoTileToList([...list, fresh], curWs));
       onAnnounce(`Opened ${fresh.title}`);
     },
-    [allocateZ, layoutMode, onAnnounce, onAppFocused, onRecordRecent, playSound]
+    [allocateZ, applyAutoTileToList, layoutMode, onAnnounce, onAppFocused, onRecordRecent, playSound]
   );
 
   const closeWindow = useCallback(
@@ -390,7 +491,11 @@ export function useWindowManager({
       playSound('close');
       const current = windowsRef.current;
       const closing = current.find((w) => w.id === id);
-      const next = current.filter((w) => w.id !== id);
+      const closingWs = clampWorkspaceIndex(closing?.workspace);
+      const next = applyAutoTileToList(
+        current.filter((w) => w.id !== id),
+        closingWs
+      );
       setWindows(next);
       setHealthMap((prev) => {
         if (!prev[id]) return prev;
@@ -399,12 +504,14 @@ export function useWindowManager({
         return copy;
       });
       if (focusedIdRef.current === id) {
-        const top = next.filter((w) => !w.minimized).sort((a, b) => b.zIndex - a.zIndex)[0];
+        const top = next
+          .filter((w) => !w.minimized && clampWorkspaceIndex(w.workspace) === activeWorkspaceRef.current)
+          .sort((a, b) => b.zIndex - a.zIndex)[0];
         setFocusedId(top?.id || null);
       }
       if (closing) onAnnounce(`Closed ${closing.title}`);
     },
-    [onAnnounce, playSound]
+    [applyAutoTileToList, onAnnounce, playSound]
   );
 
   const closeAllOfApp = useCallback(
@@ -412,7 +519,10 @@ export function useWindowManager({
       playSound('close');
       const current = windowsRef.current;
       const removedIds = new Set(current.filter((w) => w.appId === appId).map((w) => w.id));
-      const next = current.filter((w) => w.appId !== appId);
+      const next = applyAutoTileToList(
+        current.filter((w) => w.appId !== appId),
+        activeWorkspaceRef.current
+      );
       setWindows(next);
       setHealthMap((prev) => {
         const copy = { ...prev };
@@ -420,12 +530,14 @@ export function useWindowManager({
         return copy;
       });
       if (focusedIdRef.current && removedIds.has(focusedIdRef.current)) {
-        const top = next.filter((w) => !w.minimized).sort((a, b) => b.zIndex - a.zIndex)[0];
+        const top = next
+          .filter((w) => !w.minimized && clampWorkspaceIndex(w.workspace) === activeWorkspaceRef.current)
+          .sort((a, b) => b.zIndex - a.zIndex)[0];
         setFocusedId(top?.id || null);
       }
       onAnnounce(`Closed all ${APP_MAP[appId]?.name || appId} windows`);
     },
-    [onAnnounce, playSound]
+    [applyAutoTileToList, onAnnounce, playSound]
   );
 
   const minimizeWindow = useCallback(
@@ -433,15 +545,21 @@ export function useWindowManager({
       playSound('click');
       const current = windowsRef.current;
       const target = current.find((w) => w.id === id);
-      const next = current.map((w) => (w.id === id ? { ...w, minimized: true } : w));
+      const targetWs = clampWorkspaceIndex(target?.workspace);
+      const next = applyAutoTileToList(
+        current.map((w) => (w.id === id ? { ...w, minimized: true } : w)),
+        targetWs
+      );
       setWindows(next);
       if (focusedIdRef.current === id) {
-        const top = next.filter((w) => !w.minimized).sort((a, b) => b.zIndex - a.zIndex)[0];
+        const top = next
+          .filter((w) => !w.minimized && clampWorkspaceIndex(w.workspace) === activeWorkspaceRef.current)
+          .sort((a, b) => b.zIndex - a.zIndex)[0];
         setFocusedId(top?.id || null);
       }
       if (target) onAnnounce(`Minimized ${target.title}`);
     },
-    [onAnnounce, playSound]
+    [applyAutoTileToList, onAnnounce, playSound]
   );
 
   const toggleMaximize = useCallback(
@@ -597,49 +715,16 @@ export function useWindowManager({
 
   const tileVisibleWindows = useCallback(() => {
     const { width: wsW, height: wsH } = workspaceSizeRef.current;
-    const pad = 6;
-    const availW = Math.max(280, wsW - pad * 2);
-    const availH = Math.max(220, wsH - pad * 2);
-
+    const ws = activeWorkspaceRef.current;
     setWindows((prev) => {
-      const visible = prev.filter((w) => !w.minimized);
-      if (visible.length === 0) return prev;
-      const n = visible.length;
-      const placements = new Map<string, Partial<WindowState>>();
-
-      if (n === 1) {
-        placements.set(visible[0].id, { x: pad, y: pad, width: availW, height: availH, maximized: false, snapped: 'none' });
-      } else if (n === 2) {
-        const half = Math.floor((availW - pad) / 2);
-        placements.set(visible[0].id, { x: pad, y: pad, width: half, height: availH, maximized: false, snapped: 'none' });
-        placements.set(visible[1].id, { x: pad + half + pad, y: pad, width: half, height: availH, maximized: false, snapped: 'none' });
-      } else if (n === 3) {
-        const half = Math.floor((availW - pad) / 2);
-        const halfH = Math.floor((availH - pad) / 2);
-        placements.set(visible[0].id, { x: pad, y: pad, width: half, height: availH, maximized: false, snapped: 'none' });
-        placements.set(visible[1].id, { x: pad + half + pad, y: pad, width: half, height: halfH, maximized: false, snapped: 'none' });
-        placements.set(visible[2].id, { x: pad + half + pad, y: pad + halfH + pad, width: half, height: halfH, maximized: false, snapped: 'none' });
-      } else {
-        const cols = Math.ceil(Math.sqrt(n));
-        const rows = Math.ceil(n / cols);
-        const cellW = Math.floor((availW - (cols - 1) * pad) / cols);
-        const cellH = Math.floor((availH - (rows - 1) * pad) / rows);
-        visible.forEach((w, idx) => {
-          const c = idx % cols;
-          const r = Math.floor(idx / cols);
-          placements.set(w.id, {
-            x: pad + c * (cellW + pad),
-            y: pad + r * (cellH + pad),
-            width: cellW,
-            height: cellH,
-            maximized: false,
-            snapped: 'none',
-          });
-        });
-      }
-      return prev.map((w) => (placements.has(w.id) ? { ...w, ...placements.get(w.id) } : w));
+      const boundsMap = computeAutoTileBounds(prev, ws, wsW, wsH);
+      if (Object.keys(boundsMap).length === 0) return prev;
+      return prev.map((w) => {
+        const b = boundsMap[w.id];
+        return b ? { ...w, ...b, maximized: false, snapped: 'none' } : w;
+      });
     });
-    onNotify('Tiled visible windows.', 'info');
+    onNotify(`Tiled visible windows on Workspace ${ws}.`, 'info');
   }, [onNotify]);
 
   const cascadeAllWindows = useCallback(() => {
@@ -828,6 +913,7 @@ export function useWindowManager({
     () => ({
       windows,
       focusedId,
+      activeWorkspace,
       healthMap,
       workspaceSize,
       longTaskCount: longTaskStats.count,
@@ -835,6 +921,7 @@ export function useWindowManager({
       swUpdateReady: swState.updateReady,
       swVersion: swState.version,
       focusWindow,
+      switchWorkspace,
       closeWindow,
       restartWindow,
       resetWindowBounds,
@@ -845,11 +932,13 @@ export function useWindowManager({
     [
       windows,
       focusedId,
+      activeWorkspace,
       healthMap,
       workspaceSize,
       longTaskStats,
       swState,
       focusWindow,
+      switchWorkspace,
       closeWindow,
       restartWindow,
       resetWindowBounds,
@@ -865,6 +954,7 @@ export function useWindowManager({
     windowsRef,
     focusedId,
     focusedWindow,
+    activeWorkspace,
     healthMap,
     workspaceSize,
     layoutMode,
@@ -874,6 +964,8 @@ export function useWindowManager({
     windowManagerBridge,
     openApp,
     focusWindow,
+    switchWorkspace,
+    moveWindowToWorkspace,
     closeWindow,
     closeAllOfApp,
     minimizeWindow,

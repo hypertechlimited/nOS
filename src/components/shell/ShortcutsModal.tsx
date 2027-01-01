@@ -19,6 +19,7 @@ export const SHORTCUT_CATEGORIES: ShortcutCategory[] = [
     items: [
       { keys: 'Alt + Left / Right', label: 'Snap active window left / right half' },
       { keys: 'Alt + 1 / 2 / 3 / 4', label: 'Snap active window to quarter corners' },
+      { keys: 'Alt + Shift + 1–4', label: 'Switch Virtual Workspace (1 to 4)' },
       { keys: 'Alt + Up', label: 'Maximize / restore active window' },
       { keys: 'Alt + Shift + T', label: 'Tile all visible windows in a grid' },
       { keys: 'Alt + Shift + R', label: 'Reset all window bounds inside workspace' },
@@ -42,9 +43,11 @@ export const SHORTCUT_CATEGORIES: ShortcutCategory[] = [
     items: [
       { keys: 'Ctrl / Cmd + Shift + V', label: 'Open Clipboard History' },
       { keys: 'Alt + Shift + M', label: 'Open Task Manager & HAL' },
-      { keys: 'Ctrl / Cmd + F', label: 'Find with match highlighting (Textpad)' },
-      { keys: 'Ctrl / Cmd + S', label: 'Save document (Textpad)' },
-      { keys: 'Ctrl / Cmd + P', label: 'Print active document cleanly' },
+      { keys: 'Ctrl / Cmd + F', label: 'Find & Replace with syntax overlay (Textpad)' },
+      { keys: 'Ctrl / Cmd + /', label: 'Toggle line comment (Textpad & Dev Studio)' },
+      { keys: 'Ctrl / Cmd + G', label: 'Go to line number (Textpad)' },
+      { keys: 'Ctrl / Cmd + S', label: 'Save document or project file' },
+      { keys: 'Ctrl / Cmd + P', label: 'Fuzzy Finder (Dev Studio) / Print (Textpad)' },
     ],
   },
   {

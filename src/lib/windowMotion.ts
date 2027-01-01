@@ -149,3 +149,73 @@ export function computeDockMinimizeTransform(
   };
 }
 
+/**
+ * Pure keyframes for a smooth genie-to-dock closing animation using
+ * compositor-friendly transform, opacity, and subtle clip-path tapering.
+ */
+export function computeGenieCloseKeyframes(
+  windowRect: RectLike | null | undefined,
+  dockRect: RectLike | null | undefined
+): Keyframe[] {
+  const vec = computeDockMinimizeTransform(windowRect, dockRect, { targetScale: 0.08 });
+  const skewDeg = Math.max(-7, Math.min(7, Number((vec.dx / 110).toFixed(2))));
+  const midDx = Number((vec.dx * 0.2).toFixed(2));
+  const midDy = Number((vec.dy * 0.22).toFixed(2));
+  const lateDx = Number((vec.dx * 0.68).toFixed(2));
+  const lateDy = Number((vec.dy * 0.72).toFixed(2));
+  const midSx = Number((0.76 + vec.sx * 0.12).toFixed(4));
+  const midSy = Number((0.88 + vec.sy * 0.08).toFixed(4));
+  const lateSx = Number(Math.max(vec.sx + 0.08, 0.26).toFixed(4));
+  const lateSy = Number(Math.max(vec.sy + 0.12, 0.34).toFixed(4));
+
+  return [
+    {
+      offset: 0,
+      opacity: 1,
+      transform: 'translate3d(0px, 0px, 0) scale(1, 1) skewX(0deg)',
+      clipPath: 'polygon(0% 0%, 100% 0%, 100% 100%, 0% 100%)',
+      transformOrigin: 'center center',
+    },
+    {
+      offset: 0.34,
+      opacity: 0.92,
+      transform: `translate3d(${midDx}px, ${midDy}px, 0) scale(${midSx}, ${midSy}) skewX(${(skewDeg * 0.55).toFixed(2)}deg)`,
+      clipPath: 'polygon(3% 0%, 97% 0%, 80% 100%, 20% 100%)',
+      transformOrigin: 'center center',
+    },
+    {
+      offset: 0.72,
+      opacity: 0.48,
+      transform: `translate3d(${lateDx}px, ${lateDy}px, 0) scale(${lateSx}, ${lateSy}) skewX(${skewDeg.toFixed(2)}deg)`,
+      clipPath: 'polygon(12% 0%, 88% 0%, 64% 100%, 36% 100%)',
+      transformOrigin: 'center center',
+    },
+    {
+      offset: 1,
+      opacity: 0.02,
+      transform: `translate3d(${vec.dx}px, ${vec.dy}px, 0) scale(${vec.sx}, ${vec.sy}) skewX(${(skewDeg * 0.35).toFixed(2)}deg)`,
+      clipPath: 'polygon(22% 0%, 78% 0%, 56% 100%, 44% 100%)',
+      transformOrigin: 'center center',
+    },
+  ];
+}
+
+/**
+ * Pure keyframes for a crisp compositor-only scale-down closing animation.
+ */
+export function computeScaleCloseKeyframes(): Keyframe[] {
+  return [
+    {
+      offset: 0,
+      opacity: 1,
+      transform: 'translate3d(0px, 0px, 0) scale(1)',
+      transformOrigin: 'center center',
+    },
+    {
+      offset: 1,
+      opacity: 0,
+      transform: 'translate3d(0px, 12px, 0) scale(0.86)',
+      transformOrigin: 'center center',
+    },
+  ];
+}

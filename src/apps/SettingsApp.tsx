@@ -5,14 +5,17 @@ import {
   Cpu,
   Image as ImageIcon,
   Keyboard,
+  Layers,
   Layout,
+  Lock,
   Menu,
   Monitor,
   MousePointer2,
   Palette,
+  PanelLeftClose,
+  PanelLeftOpen,
   Printer,
   RefreshCw,
-  RotateCcw,
   Shield,
   Sun,
   Trash2,
@@ -26,20 +29,20 @@ import { apiFetch, formatBytes } from '../lib/api';
 import { APP_REGISTRY } from '../lib/apps';
 import { BS_MONTHS, adPartsToBs, adToBs, bsToAd, formatBsDate, utcDateToIsoAdKey } from '../lib/bsDate';
 import {
-  CURATED_SEED_SWATCHES,
   buildSeedPalette,
   extractSeedFromWallpaper,
   type SeedPalette,
 } from '../lib/colorExtract';
+import { isLightTheme } from '../lib/themes';
 import {
-  MOTION_EXPRESSIONS,
-  SPRING_PRESETS,
-  stepSpring,
-  type MotionExpression,
-  type SpringPresetId,
-} from '../lib/physics';
-import { THEME_GROUPS, THEME_REGISTRY, isLightTheme } from '../lib/themes';
-import { GLASS_OPACITY_BY_MODE } from '../lib/windowManager';
+  TIMEZONE_GROUPS,
+  filterTimezones,
+  formatRelativeTimezoneDiff,
+  formatZoneCity,
+  getAllTimezones,
+  getTimezoneOffsetInfo,
+  type TimezoneGroupId,
+} from '../lib/timezones';
 import { vfsGetStorageUsage } from '../lib/vfs';
 import { AppIconBadge } from '../components/AppIconBadge';
 import { AVATAR_GRADIENTS, AVATAR_PRESETS, AvatarBadge } from '../components/AvatarBadge';
@@ -55,32 +58,21 @@ import {
   PrinterSettingsSection,
   WirelessSettingsSection,
 } from '../components/settings/SystemControlSections';
+import { AppearanceSection } from '../components/settings/AppearanceSection';
+import { DesignSystemSection } from '../components/settings/DesignSystemSection';
+import { PrivacySecuritySection } from '../components/settings/PrivacySecuritySection';
+import { TypographyMotionSection } from '../components/settings/TypographyMotionSection';
 import { createStaticSystemInfo, isStaticMode, NOS_VERSION } from '../lib/staticMode';
 import {
   DEFAULT_LOCALE,
   type AppId,
   type AppRuntimeProps,
-  type GlassMode,
   type PublicSessionDescriptor,
   type PublicUser,
-  type SeedMode,
   type SoundPack,
   type StorageUsageSummary,
   type SystemInfo,
 } from '../types/os';
-
-const BLUR_PRESETS: Array<{ id: string; label: string; px: number }> = [
-  { id: 'crisp', label: 'Crisp', px: 6 },
-  { id: 'balanced', label: 'Smooth', px: 22 },
-  { id: 'frosted', label: 'Frosted', px: 28 },
-  { id: 'ultra', label: 'Ultra', px: 36 },
-];
-
-const DEFAULT_BLUR_BY_GLASS: Record<GlassMode, number> = {
-  clear: 16,
-  balanced: 22,
-  solid: 12,
-};
 
 function summarizeUserAgent(ua: string): string {
   const s = ua || '';
@@ -101,6 +93,7 @@ function summarizeUserAgent(ua: string): string {
 
 type SectionId =
   | 'appearance'
+  | 'design'
   | 'wallpaper'
   | 'display'
   | 'dock'
@@ -111,19 +104,23 @@ type SectionId =
   | 'sound'
   | 'region'
   | 'accessibility'
+  | 'privacy'
   | 'runtime'
   | 'account';
 
 function normalizeTabArg(tab?: string): SectionId {
   if (tab === 'datetime' || tab === 'region') return 'region';
+  if (tab === 'tokens' || tab === 'design' || tab === 'system-design') return 'design';
   if (tab === 'network' || tab === 'bluetooth' || tab === 'wifi' || tab === 'wireless') return 'wireless';
   if (tab === 'printer' || tab === 'printers' || tab === 'devices') return 'printers';
   if (tab === 'a11y' || tab === 'accessibility') return 'accessibility';
+  if (tab === 'security' || tab === 'privacy' || tab === 'agent') return 'privacy';
   if (tab === 'trackpad' || tab === 'mouse') return 'mouse';
   if (tab === 'input' || tab === 'keyboard') return 'keyboard';
   if (tab === 'brightness' || tab === 'display') return 'display';
   if (
     tab === 'appearance' ||
+    tab === 'design' ||
     tab === 'wallpaper' ||
     tab === 'sound' ||
     tab === 'dock' ||
@@ -134,19 +131,6 @@ function normalizeTabArg(tab?: string): SectionId {
   }
   return 'appearance';
 }
-
-const REGION_OPTIONS = [
-  { id: 'local', label: 'System Local Timezone' },
-  { id: 'Asia/Kathmandu', label: 'Nepal · Kathmandu (NPT, UTC+5:45)' },
-  { id: 'UTC', label: 'UTC · Coordinated Universal Time' },
-  { id: 'America/New_York', label: 'US East · New York' },
-  { id: 'America/Los_Angeles', label: 'US West · Los Angeles' },
-  { id: 'Europe/London', label: 'Europe · London' },
-  { id: 'Europe/Berlin', label: 'Europe · Berlin' },
-  { id: 'Asia/Dubai', label: 'Middle East · Dubai' },
-  { id: 'Asia/Singapore', label: 'SE Asia · Singapore' },
-  { id: 'Asia/Tokyo', label: 'East Asia · Tokyo' },
-];
 
 const BASE_URL = import.meta.env.BASE_URL || '/';
 const WALLPAPERS = [
@@ -180,6 +164,8 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
   const [convBsYear, setConvBsYear] = useState(2083);
   const [convBsMonth, setConvBsMonth] = useState(9);
   const [convBsDay, setConvBsDay] = useState(14);
+  const [regionGroup, setRegionGroup] = useState<TimezoneGroupId>('all');
+  const [regionQuery, setRegionQuery] = useState('');
 
   // Account & Admin states
   const [currentPassword, setCurrentPassword] = useState('');
@@ -354,6 +340,7 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
       title: 'Personalize',
       items: [
         { id: 'appearance', label: 'Appearance', icon: Palette },
+        { id: 'design', label: 'Design System', icon: Layers },
         { id: 'wallpaper', label: 'Wallpaper', icon: ImageIcon },
         { id: 'display', label: 'Display', icon: Sun },
         { id: 'dock', label: 'Desktop & Dock', icon: Layout },
@@ -374,20 +361,38 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
       items: [
         { id: 'region', label: 'Date & Time', icon: Clock3 },
         { id: 'accessibility', label: 'Accessibility & Alerts', icon: Accessibility },
+        { id: 'privacy', label: 'Privacy & Agent Guard', icon: Lock },
         { id: 'runtime', label: 'Runtime & PWA', icon: Cpu },
         { id: 'account', label: 'Avatar & Account', icon: Shield },
       ],
     },
   ];
   const navItems = navGroups.flatMap((g) => g.items);
+  const sidebarCollapsed = !isMobile && Boolean(settings.collapsedSettingsSidebar);
 
   const renderNav = () => (
-    <div className="space-y-3 p-3">
+    <div className={sidebarCollapsed ? 'space-y-2 p-2' : 'space-y-3 p-3'}>
+      {!isMobile && (
+        <button
+          type="button"
+          onClick={() => void updateSettings({ collapsedSettingsSidebar: !sidebarCollapsed })}
+          className={`flex w-full items-center rounded-xl py-1.5 text-[11px] font-medium text-[var(--nos-muted)] transition-colors hover:bg-[var(--nos-fill-hover)] hover:text-[var(--nos-text)] ${
+            sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-3'
+          }`}
+          title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-label={sidebarCollapsed ? 'Expand Settings sidebar' : 'Collapse Settings sidebar'}
+        >
+          {!sidebarCollapsed && <span>Menu</span>}
+          {sidebarCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+        </button>
+      )}
       {navGroups.map((group) => (
         <div key={group.title} className="space-y-0.5">
-          <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--nos-muted)]/75">
-            {group.title}
-          </div>
+          {!sidebarCollapsed && (
+            <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--nos-muted)]/75">
+              {group.title}
+            </div>
+          )}
           {group.items.map((item) => {
             const Icon = item.icon;
             const active = section === item.id;
@@ -395,18 +400,22 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
               <button
                 key={item.id}
                 type="button"
+                title={item.label}
+                aria-label={item.label}
                 onClick={() => {
                   setSection(item.id);
                   setMobileMenu(false);
                 }}
-                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-1.5 text-left text-xs font-medium transition-colors nos-touch-target ${
+                className={`flex w-full items-center rounded-xl text-left text-xs font-medium transition-colors nos-touch-target ${
+                  sidebarCollapsed ? 'justify-center px-0 py-2' : 'gap-2.5 px-3 py-1.5'
+                } ${
                   active
-                    ? 'bg-[var(--nos-primary)]/20 text-[var(--nos-text)]'
-                    : 'text-[var(--nos-muted)] hover:bg-white/8 hover:text-[var(--nos-text)]'
+                    ? 'bg-[var(--nos-primary-soft)] text-[var(--nos-text)]'
+                    : 'text-[var(--nos-muted)] hover:bg-[var(--nos-fill-hover)] hover:text-[var(--nos-text)]'
                 }`}
               >
                 <Icon className="h-4 w-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
+                {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
               </button>
             );
           })}
@@ -418,7 +427,11 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
   return (
     <div className="relative flex h-full min-h-0 w-full overflow-hidden">
       {!isMobile && (
-        <aside className="min-h-0 w-52 shrink-0 overflow-y-auto overscroll-contain border-r border-[var(--nos-border)] bg-black/15 pb-4">
+        <aside
+          className={`min-h-0 shrink-0 overflow-y-auto overscroll-contain border-r border-[var(--nos-border)] bg-[var(--nos-input-bg)] pb-4 transition-[width] duration-200 ${
+            sidebarCollapsed ? 'w-14' : 'w-52'
+          }`}
+        >
           {renderNav()}
         </aside>
       )}
@@ -435,459 +448,19 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5 pb-10 space-y-6">
           {section === 'appearance' && (
-            <>
-              <div className="max-w-4xl space-y-4">
-                <div>
-                  <h2 className="nos-editorial-title text-lg font-semibold tracking-tight">Theme &amp; Atmosphere</h2>
-                  <p className="mt-0.5 text-xs text-[var(--nos-muted)]">
-                    Switch between warm editorial canvases, translucent glass palettes, and daylight paper.
-                  </p>
-                </div>
-                <div className="space-y-5">
-                  {THEME_GROUPS.map((group) => {
-                    const items = THEME_REGISTRY.filter((t) => t.group === group.id);
-                    if (!items.length) return null;
-                    return (
-                      <div key={group.id} className="space-y-2">
-                        <div className="flex flex-wrap items-baseline justify-between gap-2">
-                          <h3 className="text-xs font-semibold tracking-tight text-[var(--nos-text)]">
-                            {group.label}
-                          </h3>
-                          <span className="text-[10.5px] text-[var(--nos-muted)]">{group.subtitle}</span>
-                        </div>
-                        <div className="grid grid-cols-[repeat(auto-fill,minmax(225px,1fr))] gap-2.5">
-                          {items.map((t) => {
-                            const active = settings.theme === t.id;
-                            return (
-                              <button
-                                key={t.id}
-                                type="button"
-                                data-theme-card={t.id}
-                                aria-pressed={active}
-                                onClick={() => updateSettings({ theme: t.id })}
-                                className={`nos-card-spring group flex flex-col overflow-hidden rounded-2xl border p-2 text-left transition-colors ${
-                                  active
-                                    ? 'border-[var(--nos-primary)] bg-[var(--nos-primary)]/12 shadow-[0_8px_24px_rgba(var(--nos-glow-rgb),0.16)]'
-                                    : 'border-[var(--nos-border)] bg-white/[0.03] hover:border-[var(--nos-border-strong)] hover:bg-white/[0.07]'
-                                }`}
-                              >
-                                {/* Miniature desktop canvas preview */}
-                                <div
-                                  className="relative h-16 w-full overflow-hidden rounded-xl border"
-                                  style={{
-                                    borderColor: t.borderHex,
-                                    background: `radial-gradient(circle at 18% 18%, rgba(${t.glowRgb}, 0.28), transparent 58%), radial-gradient(circle at 86% 84%, ${t.accentHex}33, transparent 55%), ${t.bgHex}`,
-                                  }}
-                                >
-                                  <div
-                                    className="absolute inset-x-0 top-0 flex h-2.5 items-center justify-between px-1.5"
-                                    style={{ background: `${t.surfaceHex}b8`, borderBottom: `1px solid ${t.borderHex}` }}
-                                  >
-                                    <span className="h-1 w-4 rounded-full" style={{ background: t.textHex, opacity: 0.45 }} />
-                                    <span className="h-1 w-1.5 rounded-full" style={{ background: t.primaryHex }} />
-                                  </div>
-                                  <div
-                                    className="absolute left-2.5 right-4 top-4.5 bottom-2 overflow-hidden rounded-md border shadow-sm"
-                                    style={{
-                                      background: `${t.surfaceHex}e6`,
-                                      borderColor: t.borderHex,
-                                    }}
-                                  >
-                                    <div
-                                      className="flex items-center gap-1 border-b px-1.5 py-1"
-                                      style={{ borderColor: t.borderHex }}
-                                    >
-                                      <span className="h-1 w-1 rounded-full" style={{ background: t.primaryHex }} />
-                                      <span className="h-1 w-1 rounded-full" style={{ background: t.accentHex, opacity: 0.7 }} />
-                                      <span className="ml-0.5 h-1 w-8 rounded-full" style={{ background: t.textHex, opacity: 0.4 }} />
-                                    </div>
-                                    <div className="flex items-end justify-between px-1.5 pt-2">
-                                      <div className="space-y-1">
-                                        <span className="block h-1 w-10 rounded-full" style={{ background: t.textHex, opacity: 0.35 }} />
-                                        <span className="block h-1 w-6 rounded-full" style={{ background: t.textHex, opacity: 0.2 }} />
-                                      </div>
-                                      <span
-                                        className="h-2.5 w-6 rounded-[3px]"
-                                        style={{ background: t.primaryHex }}
-                                      />
-                                    </div>
-                                  </div>
-                                </div>
+            <AppearanceSection
+              settings={settings}
+              extractedSeed={extractedSeed}
+              updateSettings={updateSettings}
+            />
+          )}
 
-                                <div className="mt-2 flex items-center justify-between gap-2 px-1">
-                                  <span className="truncate text-xs font-semibold text-[var(--nos-text)]">{t.name}</span>
-                                  <span className="flex shrink-0 items-center gap-1">
-                                    <span
-                                      className="h-2.5 w-2.5 rounded-full ring-1 ring-black/15"
-                                      style={{ background: t.primaryHex }}
-                                    />
-                                    <span
-                                      className="h-2.5 w-2.5 rounded-full ring-1 ring-black/15"
-                                      style={{ background: t.accentHex }}
-                                    />
-                                  </span>
-                                </div>
-                                <div className="mt-0.5 line-clamp-2 px-1 pb-0.5 text-[10.5px] leading-snug text-[var(--nos-muted)]">
-                                  {t.description}
-                                </div>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Material You Dynamic Seed Color Extraction */}
-              <div className="space-y-3 rounded-2xl border border-[var(--nos-border)] bg-white/[0.03] p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-semibold">Dynamic Seed Color</h3>
-                    <p className="mt-0.5 text-[11px] text-[var(--nos-muted)]">
-                      Extract harmonious accent colors from your wallpaper (Android Material You style) or pick a custom seed.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className="h-5 w-5 rounded-full border border-white/25 shadow-sm"
-                      style={{
-                        background:
-                          settings.seedMode === 'custom' && settings.seedColor
-                            ? settings.seedColor
-                            : extractedSeed.primary,
-                      }}
-                      title="Active seed primary"
-                    />
-                    <span
-                      className="h-5 w-5 rounded-full border border-white/25 shadow-sm"
-                      style={{
-                        background:
-                          settings.seedMode === 'custom' && settings.seedColor
-                            ? buildSeedPalette(settings.seedColor, isLightTheme(settings.theme)).accent
-                            : extractedSeed.accent,
-                      }}
-                      title="Harmonized accent"
-                    />
-                  </div>
-                </div>
-
-                <OsSegmented<SeedMode>
-                  value={settings.seedMode || 'theme'}
-                  reducedMotion={settings.reducedMotion}
-                  onChange={(mode) => {
-                    if (mode === 'wallpaper') {
-                      void updateSettings({ seedMode: 'wallpaper', seedColor: extractedSeed.seedHex });
-                    } else if (mode === 'custom') {
-                      void updateSettings({
-                        seedMode: 'custom',
-                        seedColor: settings.seedColor || extractedSeed.seedHex,
-                      });
-                    } else {
-                      void updateSettings({ seedMode: 'theme' });
-                    }
-                  }}
-                  options={[
-                    { id: 'theme', label: 'Theme Default' },
-                    { id: 'wallpaper', label: 'From Wallpaper' },
-                    { id: 'custom', label: 'Custom Seed' },
-                  ]}
-                />
-
-                {(settings.seedMode === 'wallpaper' || settings.seedMode === 'custom') && (
-                  <div className="space-y-2.5 pt-1">
-                    {settings.seedMode === 'wallpaper' && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--nos-border)] bg-black/15 px-3 py-2 text-[11px]">
-                        <span className="text-[var(--nos-muted)]">
-                          Extracted from active wallpaper:
-                        </span>
-                        <span className="font-mono-tabular font-semibold">
-                          {extractedSeed.seedHex.toUpperCase()} · {extractedSeed.primary.toUpperCase()}
-                        </span>
-                      </div>
-                    )}
-
-                    {settings.seedMode === 'custom' && (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <input
-                          type="color"
-                          value={settings.seedColor || extractedSeed.seedHex}
-                          onChange={(e) => void updateSettings({ seedMode: 'custom', seedColor: e.target.value })}
-                          aria-label="Custom seed color"
-                          className="h-8 w-10 cursor-pointer rounded-lg border border-[var(--nos-border)] bg-transparent p-0.5"
-                        />
-                        <div className="flex flex-wrap gap-1.5">
-                          {CURATED_SEED_SWATCHES.map((sw) => {
-                            const active = (settings.seedColor || '').toLowerCase() === sw.hex.toLowerCase();
-                            return (
-                              <button
-                                key={sw.hex}
-                                type="button"
-                                onClick={() => void updateSettings({ seedMode: 'custom', seedColor: sw.hex })}
-                                className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[10.5px] font-medium transition-transform active:scale-95 ${
-                                  active
-                                    ? 'border-[var(--nos-primary)] bg-[var(--nos-primary)]/18 text-[var(--nos-text)]'
-                                    : 'border-[var(--nos-border)] bg-white/[0.03] text-[var(--nos-muted)] hover:text-[var(--nos-text)]'
-                                }`}
-                              >
-                                <span
-                                  className="h-2.5 w-2.5 rounded-full"
-                                  style={{ background: sw.hex }}
-                                />
-                                {sw.label}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* Glass Transparency Presets & Continuous Slider */}
-              <div className="space-y-3 rounded-2xl border border-[var(--nos-border)] bg-white/[0.03] p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-semibold">Glass Transparency &amp; Blur</h3>
-                    <p className="mt-0.5 text-[11px] text-[var(--nos-muted)]">
-                      Clear (50%), Smooth (75%), Solid (95%), or dial exact opacity and blur with sliders.
-                    </p>
-                  </div>
-                  <span className="font-mono-tabular text-xs font-medium text-[var(--nos-text)]">
-                    {settings.glassOpacity ?? GLASS_OPACITY_BY_MODE[settings.glassMode]}% opaque
-                  </span>
-                </div>
-
-                <OsSegmented<GlassMode>
-                  value={settings.glassMode}
-                  reducedMotion={settings.reducedMotion}
-                  onChange={(mode) =>
-                    void updateSettings({
-                      glassMode: mode,
-                      glassOpacity: GLASS_OPACITY_BY_MODE[mode],
-                      backdropBlurPx: undefined,
-                    })
-                  }
-                  options={[
-                    { id: 'clear', label: 'Clear · 50%' },
-                    { id: 'balanced', label: 'Smooth · 75%' },
-                    { id: 'solid', label: 'Solid · 95%' },
-                  ]}
-                />
-
-                <div className="space-y-1.5 pt-1">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-medium text-[var(--nos-muted)]">Surface Opacity</span>
-                    <span className="font-mono-tabular font-semibold">
-                      {settings.glassOpacity ?? GLASS_OPACITY_BY_MODE[settings.glassMode]}%
-                    </span>
-                  </div>
-                  <OsSlider
-                    min={35}
-                    max={100}
-                    step={1}
-                    value={settings.glassOpacity ?? GLASS_OPACITY_BY_MODE[settings.glassMode]}
-                    onChange={(val) => {
-                      const mode: GlassMode = val >= 88 ? 'solid' : val <= 60 ? 'clear' : 'balanced';
-                      void updateSettings({ glassOpacity: val, glassMode: mode });
-                    }}
-                    ariaLabel="Surface Opacity"
-                  />
-                </div>
-
-                <div className="space-y-1.5 border-t border-[var(--nos-border)] pt-3">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-medium text-[var(--nos-muted)]">Backdrop Blur Radius</span>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono-tabular font-semibold">
-                        {typeof settings.backdropBlurPx === 'number'
-                          ? `${settings.backdropBlurPx} px`
-                          : `${DEFAULT_BLUR_BY_GLASS[settings.glassMode]} px · Default`}
-                      </span>
-                      {typeof settings.backdropBlurPx === 'number' && (
-                        <button
-                          type="button"
-                          onClick={() => void updateSettings({ backdropBlurPx: undefined })}
-                          className="nos-btn px-2 py-0.5 text-[10px]"
-                          title="Reset blur to preset default"
-                        >
-                          <RotateCcw className="h-3 w-3" /> Reset
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  <OsSlider
-                    min={0}
-                    max={40}
-                    step={1}
-                    value={
-                      typeof settings.backdropBlurPx === 'number'
-                        ? settings.backdropBlurPx
-                        : DEFAULT_BLUR_BY_GLASS[settings.glassMode]
-                    }
-                    onChange={(val) => void updateSettings({ backdropBlurPx: val })}
-                    ariaLabel="Blur radius"
-                  />
-                </div>
-
-                <div className="flex flex-wrap gap-1.5">
-                  {BLUR_PRESETS.map((preset) => {
-                    const effective =
-                      typeof settings.backdropBlurPx === 'number'
-                        ? settings.backdropBlurPx
-                        : DEFAULT_BLUR_BY_GLASS[settings.glassMode];
-                    const active = effective === preset.px;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => void updateSettings({ backdropBlurPx: preset.px })}
-                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                          active
-                            ? 'border-[var(--nos-primary)] bg-[var(--nos-primary)]/18 text-[var(--nos-text)]'
-                            : 'border-[var(--nos-border)] bg-white/[0.03] text-[var(--nos-muted)] hover:bg-white/8 hover:text-[var(--nos-text)]'
-                        }`}
-                      >
-                        {preset.label} <span className="font-mono-tabular opacity-75">{preset.px}px</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="relative h-24 w-full overflow-hidden rounded-xl border border-[var(--nos-border)]">
-                  <VectorWallpaper wallpaper={settings.wallpaper} theme={settings.theme} />
-                  <div className="absolute inset-0 flex items-center justify-center p-3">
-                    <div
-                      className="flex w-full max-w-sm items-center justify-between gap-3 rounded-xl border border-[var(--nos-border-strong)] px-3.5 py-2.5 shadow-sm"
-                      style={{
-                        background: `rgba(var(--nos-surface-strong-rgb), ${(settings.glassOpacity ?? GLASS_OPACITY_BY_MODE[settings.glassMode]) / 100})`,
-                        backdropFilter: `blur(${
-                          typeof settings.backdropBlurPx === 'number'
-                            ? settings.backdropBlurPx
-                            : DEFAULT_BLUR_BY_GLASS[settings.glassMode]
-                        }px) saturate(140%)`,
-                        WebkitBackdropFilter: `blur(${
-                          typeof settings.backdropBlurPx === 'number'
-                            ? settings.backdropBlurPx
-                            : DEFAULT_BLUR_BY_GLASS[settings.glassMode]
-                        }px) saturate(140%)`,
-                      }}
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold text-[var(--nos-text)]">Live Glass Preview</div>
-                        <div className="truncate text-[10px] text-[var(--nos-muted)]">
-                          {settings.glassOpacity ?? GLASS_OPACITY_BY_MODE[settings.glassMode]}% opacity ·{' '}
-                          <span className="font-mono-tabular">
-                            {typeof settings.backdropBlurPx === 'number'
-                              ? settings.backdropBlurPx
-                              : DEFAULT_BLUR_BY_GLASS[settings.glassMode]}
-                            px
-                          </span>{' '}
-                          blur
-                        </div>
-                      </div>
-                      <span
-                        className="font-mono-tabular rounded-md px-2 py-0.5 text-[10px] font-semibold"
-                        style={{
-                          background: 'var(--nos-primary)',
-                          color: 'var(--nos-primary-fg, #06101f)',
-                        }}
-                      >
-                        Aa 12:40
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Expanded Motion, Physics & Expression */}
-              <div className="space-y-3 rounded-2xl border border-[var(--nos-border)] bg-white/[0.03] p-4">
-                <div>
-                  <h3 className="text-sm font-semibold">Motion, Physics &amp; Expression</h3>
-                  <p className="mt-0.5 text-[11px] text-[var(--nos-muted)]">
-                    Choose spring feel, hover/press expression energy, and system-wide animation speed.
-                  </p>
-                </div>
-
-                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                  {(Object.keys(SPRING_PRESETS) as SpringPresetId[]).map((pid) => {
-                    const p = SPRING_PRESETS[pid];
-                    const active = (settings.physicsPreset || 'expressive') === pid;
-                    return (
-                      <button
-                        key={pid}
-                        type="button"
-                        onClick={() => updateSettings({ physicsPreset: pid })}
-                        className={`nos-card-spring rounded-2xl border p-2.5 text-left ${
-                          active
-                            ? 'border-[var(--nos-primary)] bg-[var(--nos-primary)]/15'
-                            : 'border-[var(--nos-border)] bg-white/[0.03] hover:bg-white/8'
-                        }`}
-                      >
-                        <div className="text-xs font-semibold">{p.label}</div>
-                        <div className="mt-0.5 text-[10.5px] leading-snug text-[var(--nos-muted)]">{p.description}</div>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="grid gap-3 border-t border-[var(--nos-border)] pt-3 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] font-semibold">Expression Level</div>
-                    <OsSegmented<MotionExpression>
-                      value={settings.motionExpression || 'expressive'}
-                      reducedMotion={settings.reducedMotion}
-                      onChange={(expr) => void updateSettings({ motionExpression: expr })}
-                      options={(Object.keys(MOTION_EXPRESSIONS) as MotionExpression[]).map((id) => ({
-                        id,
-                        label: MOTION_EXPRESSIONS[id].label,
-                      }))}
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-semibold">Motion Speed</span>
-                      <span className="font-mono-tabular text-[var(--nos-muted)]">
-                        {(settings.motionSpeed ?? 1).toFixed(2)}×
-                      </span>
-                    </div>
-                    <OsSlider
-                      min={0.6}
-                      max={1.6}
-                      step={0.05}
-                      value={settings.motionSpeed ?? 1}
-                      onChange={(val) => void updateSettings({ motionSpeed: val })}
-                      ariaLabel="Motion speed multiplier"
-                    />
-                  </div>
-                </div>
-
-                <SpringPhysicsPreview
-                  preset={settings.physicsPreset || 'expressive'}
-                  reducedMotion={settings.reducedMotion}
-                />
-              </div>
-
-              <div className="space-y-2.5">
-                <OsSwitch
-                  checked={settings.fluidLighting}
-                  reducedMotion={settings.reducedMotion}
-                  label="Reactive Fluid Lighting"
-                  description="Subtle cursor-tracking radial glass sheen on desktop windows"
-                  onChange={(next) => updateSettings({ fluidLighting: next })}
-                />
-                <OsSwitch
-                  checked={settings.reducedMotion}
-                  reducedMotion={settings.reducedMotion}
-                  label="Reduced Motion"
-                  description="Disable ambient animations, spring overshoot, and fluid sheen"
-                  onChange={(next) => updateSettings({ reducedMotion: next })}
-                />
-              </div>
-            </>
+          {section === 'design' && (
+            <DesignSystemSection
+              settings={settings}
+              extractedSeed={extractedSeed}
+              updateSettings={updateSettings}
+            />
           )}
 
           {section === 'wallpaper' && (
@@ -1011,6 +584,10 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
             const [adY, adM, adD] = convAdDate.split('-').map(Number);
             const convertedBs = adY && adM && adD ? adPartsToBs(adY, adM, adD) : null;
             const convertedAd = bsToAd(convBsYear, convBsMonth, convBsDay);
+            const allZones = getAllTimezones(liveNow);
+            const visibleZones = filterTimezones(allZones, regionGroup, regionQuery);
+            const currentZoneOffset = getTimezoneOffsetInfo(locale.region, liveNow);
+
             let timeReadout: string;
             try {
               timeReadout = liveNow.toLocaleTimeString([], {
@@ -1029,7 +606,7 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
                   <div>
                     <h2 className="text-base font-semibold">Date &amp; Time</h2>
                     <p className="mt-0.5 text-xs text-[var(--nos-muted)]">
-                      Configure timezone, clock formatting, Bikram Sambat (BS) calendar, and quick AD ↔ BS conversion.
+                      Browse all {allZones.length} global IANA regions, set your active timezone, and configure Bikram Sambat (BS).
                     </p>
                   </div>
                   <button
@@ -1041,35 +618,72 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
                   </button>
                 </div>
 
-                {/* Live Clock Preview */}
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--nos-border)] bg-white/[0.04] p-4">
-                  <div>
-                    <div className="font-mono-tabular text-2xl font-semibold tracking-tight text-[var(--nos-text)]">
-                      {timeReadout}
+                {/* Live Clock Preview & Region Picker */}
+                <div className="space-y-3 rounded-2xl border border-[var(--nos-border)] bg-[var(--nos-fill)] p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="font-mono-tabular text-2xl font-semibold tracking-tight text-[var(--nos-text)]">
+                        {timeReadout}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[var(--nos-muted)]">
+                        {liveNow.toLocaleDateString([], {
+                          timeZone: tzOpt,
+                          weekday: 'long',
+                          year: 'numeric',
+                          month: 'short',
+                          day: 'numeric',
+                        })}
+                        {liveBs ? ` · ${formatBsDate(liveBs)} BS` : ''}
+                      </div>
                     </div>
-                    <div className="mt-0.5 text-[11px] text-[var(--nos-muted)]">
-                      {liveNow.toLocaleDateString([], {
-                        timeZone: tzOpt,
-                        weekday: 'long',
-                        year: 'numeric',
-                        month: 'short',
-                        day: 'numeric',
-                      })}
-                      {liveBs ? ` · ${formatBsDate(liveBs)} BS` : ''}
+                    <div className="text-right">
+                      <div className="font-semibold text-[var(--nos-text)]">{formatZoneCity(locale.region)}</div>
+                      <div className="font-mono-tabular text-[11px] text-[var(--nos-primary)]">
+                        {locale.region === 'local' ? 'Auto' : locale.region} · {currentZoneOffset.offsetLabel}
+                      </div>
                     </div>
                   </div>
-                  <select
-                    value={locale.region}
-                    onChange={(e) => updateSettings({ locale: { ...locale, region: e.target.value } })}
-                    aria-label="Primary timezone"
-                    className="nos-input w-full sm:w-64"
-                  >
-                    {REGION_OPTIONS.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.label}
+
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    <select
+                      value={regionGroup}
+                      onChange={(e) => setRegionGroup(e.target.value as TimezoneGroupId)}
+                      aria-label="Filter continent region"
+                      className="nos-input"
+                    >
+                      {TIMEZONE_GROUPS.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.label}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={regionQuery}
+                      onChange={(e) => setRegionQuery(e.target.value)}
+                      placeholder="Search city, country, UTC+..."
+                      aria-label="Search timezones"
+                      className="nos-input"
+                    />
+                    <select
+                      value={locale.region}
+                      onChange={(e) => updateSettings({ locale: { ...locale, region: e.target.value } })}
+                      aria-label="Primary timezone"
+                      className="nos-input"
+                    >
+                      <option value="local">
+                        System Local ({getTimezoneOffsetInfo('local', liveNow).offsetLabel})
                       </option>
-                    ))}
-                  </select>
+                      {!visibleZones.some((r) => r.id === locale.region) && locale.region !== 'local' && (
+                        <option value={locale.region}>{locale.region}</option>
+                      )}
+                      {visibleZones.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
 
                 {/* Instant Toggle Switches for live display preferences */}
@@ -1097,33 +711,43 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
                   />
                 </div>
 
-                {/* Multi-select Checkboxes for Pinned World Clocks */}
-                <div className="rounded-2xl border border-[var(--nos-border)] bg-white/[0.03] p-4 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold">Pinned World Clocks (Top Bar Popover, up to 4)</span>
-                    <span className="font-mono-tabular text-[11px] text-[var(--nos-muted)]">
+                {/* All-Regions Multi-select Checkboxes for Pinned World Clocks */}
+                <div className="rounded-2xl border border-[var(--nos-border)] bg-[var(--nos-fill)] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-semibold">Pinned World Clocks (Top Bar Popover, up to 4)</div>
+                      <div className="text-[11px] text-[var(--nos-muted)]">
+                        Showing {visibleZones.length} matching region(s) across {regionGroup === 'all' ? 'all continents' : regionGroup}.
+                      </div>
+                    </div>
+                    <span className="font-mono-tabular text-[11px] text-[var(--nos-primary)]">
                       {locale.worldClocks.length}/4 selected
                     </span>
                   </div>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {REGION_OPTIONS.filter((r) => r.id !== 'local').map((r) => {
+                  <div className="grid max-h-64 gap-2 overflow-y-auto overscroll-contain pr-1 sm:grid-cols-2">
+                    {visibleZones.slice(0, 80).map((r) => {
                       const checked = locale.worldClocks.includes(r.id);
+                      const disabled = !checked && locale.worldClocks.length >= 4;
                       return (
                         <div
                           key={r.id}
-                          className="rounded-xl border border-[var(--nos-border)] px-3 py-2"
+                          className="flex items-center justify-between gap-2 rounded-xl border border-[var(--nos-border)] bg-[var(--nos-input-bg)] px-3 py-2"
                         >
-                          <OsCheckbox
-                            checked={checked}
-                            reducedMotion={settings.reducedMotion}
-                            label={r.label}
-                            onChange={(isChecked) => {
-                              const next = isChecked
-                                ? [...locale.worldClocks.filter((x) => x !== r.id), r.id].slice(0, 4)
-                                : locale.worldClocks.filter((x) => x !== r.id);
-                              updateSettings({ locale: { ...locale, worldClocks: next } });
-                            }}
-                          />
+                          <div className="min-w-0 flex-1">
+                            <OsCheckbox
+                              checked={checked}
+                              disabled={disabled}
+                              reducedMotion={settings.reducedMotion}
+                              label={`${r.city} (${r.offsetLabel})`}
+                              description={`${r.regionPath} · ${formatRelativeTimezoneDiff(r.id, locale.region, liveNow)}`}
+                              onChange={(isChecked) => {
+                                const next = isChecked
+                                  ? [...locale.worldClocks.filter((x) => x !== r.id), r.id].slice(0, 4)
+                                  : locale.worldClocks.filter((x) => x !== r.id);
+                                updateSettings({ locale: { ...locale, worldClocks: next } });
+                              }}
+                            />
+                          </div>
                         </div>
                       );
                     })}
@@ -1393,11 +1017,22 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
           )}
 
           {section === 'display' && (
-            <DisplaySettingsSection
+            <div className="space-y-5">
+              <DisplaySettingsSection
+                settings={settings}
+                updateSettings={updateSettings}
+                notify={notify}
+                openApp={openApp}
+              />
+              <TypographyMotionSection settings={settings} updateSettings={updateSettings} />
+            </div>
+          )}
+
+          {section === 'privacy' && (
+            <PrivacySecuritySection
               settings={settings}
               updateSettings={updateSettings}
               notify={notify}
-              openApp={openApp}
             />
           )}
 
@@ -1816,65 +1451,3 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
 };
 
 export default SettingsApp;
-
-const SpringPhysicsPreview: React.FC<{
-  preset: SpringPresetId;
-  reducedMotion: boolean;
-}> = ({ preset, reducedMotion }) => {
-  const [target, setTarget] = useState<number>(0);
-  const [pos, setPos] = useState<number>(0);
-  const springRef = useRef({ value: 0, velocity: 0 });
-  const rafRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    if (reducedMotion) {
-      setPos(target);
-      springRef.current = { value: target, velocity: 0 };
-      return;
-    }
-    let lastTs = performance.now();
-    const tick = (ts: number) => {
-      const dt = (ts - lastTs) / 1000;
-      lastTs = ts;
-      const next = stepSpring(springRef.current, target, preset, dt);
-      springRef.current = next;
-      setPos(next.value);
-      if (Math.abs(next.velocity) > 0.01 || Math.abs(target - next.value) > 0.05) {
-        rafRef.current = requestAnimationFrame(tick);
-      } else {
-        setPos(target);
-        springRef.current = { value: target, velocity: 0 };
-        rafRef.current = null;
-      }
-    };
-    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-    rafRef.current = requestAnimationFrame(tick);
-    return () => {
-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-    };
-  }, [target, preset, reducedMotion]);
-
-  const flick = () => {
-    setTarget((prev) => (prev < 50 ? 100 : 0));
-  };
-
-  return (
-    <div className="mt-2.5 flex items-center gap-3 rounded-2xl border border-[var(--nos-border)] bg-black/20 px-3.5 py-2.5">
-      <div className="relative h-7 flex-1 overflow-hidden rounded-full border border-[var(--nos-border)] bg-white/[0.04]">
-        <div
-          style={{
-            transform: `translate3d(calc(${pos}% * 0.84), 0, 0)`,
-          }}
-          className="absolute left-1 top-1 h-5 w-10 rounded-full bg-[var(--nos-primary)] shadow-[0_0_12px_rgba(var(--nos-glow-rgb),0.4)]"
-        />
-      </div>
-      <button
-        type="button"
-        onClick={flick}
-        className="nos-btn shrink-0 whitespace-nowrap px-3 py-1 text-[11px]"
-      >
-        Test {SPRING_PRESETS[preset].label}
-      </button>
-    </div>
-  );
-};

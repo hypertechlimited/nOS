@@ -21,11 +21,11 @@ import {
   Wrench,
 } from 'lucide-react';
 import { getToolSafety } from '../lib/nlCommandParser';
-import { vfsReadText, vfsWriteText } from '../lib/vfs';
 import { loadWasmMath } from '../lib/wasm';
 import { clipboardService } from '../services/clipboardService';
 import { BUILT_IN_CONNECTOR_META, MCP_TOOL_SPECS } from '../services/mcpTools';
 import { evaluateWorkflowSafety, workflowService } from '../services/workflowService';
+import { handleNosSdkRequest } from '../services/nosSdk';
 import { OsCheckbox, OsSwitch } from '../components/ui/ExpressiveControls';
 import type {
   AppRuntimeProps,
@@ -431,7 +431,6 @@ export const PluginsApp: React.FC<AppRuntimeProps> = ({ args, notify, playSound 
   const [wasmResult, setWasmResult] = useState<string>('');
   const [workerResult, setWorkerResult] = useState<string>('');
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const kvStore = useRef<Map<string, string>>(new Map());
   const logSeq = useRef(0);
   const rpcTimestamps = useRef<number[]>([]);
 
@@ -464,54 +463,33 @@ export const PluginsApp: React.FC<AppRuntimeProps> = ({ args, notify, playSound 
         ]);
       };
 
-      if (!(method in caps) || !caps[method]) {
+      const grantedCaps: Array<'notify' | 'storage' | 'vfs:read' | 'vfs:write' | 'clipboard'> = [];
+      if (caps.notifications) grantedCaps.push('notify');
+      if (caps['storage.kv']) grantedCaps.push('storage');
+      if (caps['vfs.opfs.read']) grantedCaps.push('vfs:read');
+      if (caps['vfs.opfs.write']) grantedCaps.push('vfs:write');
+      if (caps.clipboard) grantedCaps.push('clipboard');
+
+      // Delegate legacy nos-plugin-rpc through the unified nOS SDK dispatcher
+      if (method in caps && !caps[method]) {
         addLog('denied', 'Permission denied by host policy.');
         reply({ ok: false, error: `Capability "${method}" is denied.` });
         return;
       }
 
-      try {
-        if (method === 'notifications') {
-          const text = String(msg.params?.message || '').slice(0, 120);
-          notify(`[Plugin] ${text}`, 'info');
-          addLog('allowed', text);
-          reply({ ok: true });
-        } else if (method === 'storage.kv') {
-          const op = String(msg.params?.op || 'get');
-          const key = String(msg.params?.key || '').slice(0, 64);
-          if (op === 'set') {
-            const val = String(msg.params?.value ?? '').slice(0, 1024);
-            kvStore.current.set(key, val);
-            addLog('allowed', `set ${key}`);
-            reply({ ok: true });
-          } else {
-            const val = kvStore.current.get(key) ?? null;
-            addLog('allowed', `get ${key}`);
-            reply({ ok: true, value: val });
-          }
-        } else if (method === 'vfs.opfs.write') {
-          const target = String(msg.params?.path || '');
-          if (!target.startsWith('opfs:/')) throw new Error('Only opfs:/ paths allowed');
-          await vfsWriteText(target, String(msg.params?.content || '').slice(0, 64 * 1024));
-          addLog('allowed', `wrote ${target}`);
-          reply({ ok: true });
-        } else if (method === 'vfs.opfs.read') {
-          const target = String(msg.params?.path || '');
-          if (!target.startsWith('opfs:/')) throw new Error('Only opfs:/ paths allowed');
-          const text = await vfsReadText(target);
-          addLog('allowed', `read ${target}`);
-          reply({ ok: true, content: text });
-        } else if (method === 'clipboard') {
-          const text = String(msg.params?.text || '').slice(0, 1024);
-          await clipboardService.copyText(text, 'Plugin');
-          addLog('allowed', 'copied text');
-          reply({ ok: true });
-        }
-      } catch (err) {
-        const msgText = err instanceof Error ? err.message : 'RPC error';
-        addLog('error', msgText);
-        reply({ ok: false, error: msgText });
-      }
+      const unified = await handleNosSdkRequest(msg, {
+        appId: 'plugin-sandbox',
+        title: 'Plugin Sandbox',
+        theme: 'liquid',
+        scheme: 'dark',
+        capabilities: grantedCaps,
+        notify: (text) => notify(`[Plugin] ${text}`, 'info'),
+        onLog: (entry) => {
+          if (entry.dir === 'err') addLog('error', entry.detail);
+          else if (entry.dir === 'out') addLog('allowed', entry.detail);
+        },
+      });
+      reply({ ok: unified.ok, value: unified.result, content: unified.result, error: unified.error });
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);

@@ -5,8 +5,10 @@ import path from 'node:path';
 import {
   attachSession,
   createUserRecord,
+  getDummyPasswordHash,
   getUserSessionCount,
   getUserSessionTokenHashes,
+  isSetupInProgress,
   issueSession,
   listUserSessions,
   loadAuthConfig,
@@ -18,6 +20,7 @@ import {
   revokeSessionById,
   saveAuthConfig,
   saveUsers,
+  setSetupInProgress,
   toPublicUser,
   validatePasswordStrength,
   verifyPassword,
@@ -48,6 +51,12 @@ import {
   validateCoordinates,
 } from './server/weather.ts';
 import { proxyExternalRequest } from './server/net.ts';
+import {
+  deleteUserAppBundle,
+  probeExternalPwaUrl,
+  readUserAppBundleAsset,
+  writeUserAppBundle,
+} from './server/pwaHost.ts';
 import {
   copyUserEntry,
   createSnapshot,
@@ -197,6 +206,88 @@ async function bootstrap() {
     }
   });
 
+  // ── PWA Probe & Multi-File Bundle Host (nospkg/v2, authenticated & confined) ─
+  app.post('/api/pwa/probe', requireAuth, netLimiter, async (req: AuthenticatedRequest, res) => {
+    try {
+      const targetUrl = String(req.body?.url || '').trim();
+      const report = await probeExternalPwaUrl(targetUrl);
+      res.json({ report });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to probe URL.';
+      const isValidation = /URL|permitted|blocked|private|loopback|internal|Invalid/i.test(msg);
+      res.status(isValidation ? 400 : 502).json({ error: msg });
+    }
+  });
+
+  app.post('/api/pwa/bundles/:appId', requireAuth, (req: AuthenticatedRequest, res) => {
+    try {
+      const appId = String(req.params.appId || '');
+      const files = Array.isArray(req.body?.files) ? req.body.files : [];
+      const saved = writeUserAppBundle(req.user!.username, appId, files);
+      appendAuditEvent({
+        actorUserId: req.user!.id,
+        actorUsername: req.user!.username,
+        category: 'vfs',
+        action: 'pwa.bundle_installed',
+        detail: `Installed bundle ${saved.appId} (${saved.fileCount} files, ${saved.totalBytes} bytes)`,
+        ip: req.ip,
+      });
+      res.status(201).json({
+        ok: true,
+        ...saved,
+        launchUrl: `/api/pwa/bundles/${encodeURIComponent(saved.appId)}/index.html`,
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to store app bundle.' });
+    }
+  });
+
+  app.delete('/api/pwa/bundles/:appId', requireAuth, (req: AuthenticatedRequest, res) => {
+    try {
+      const appId = String(req.params.appId || '');
+      deleteUserAppBundle(req.user!.username, appId);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to remove app bundle.' });
+    }
+  });
+
+  app.get('/api/pwa/bundles/:appId', requireAuth, (req: AuthenticatedRequest, res) => {
+    const appId = String(req.params.appId || '');
+    res.redirect(302, `/api/pwa/bundles/${encodeURIComponent(appId)}/index.html`);
+  });
+
+  app.use('/api/pwa/bundles/:appId', requireAuth, (req: AuthenticatedRequest, res) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.status(405).json({ error: 'Method not allowed.' });
+      return;
+    }
+    try {
+      const appId = String(req.params.appId || '');
+      const assetRel = decodeURIComponent(req.path || '/index.html').replace(/^\/+/, '');
+      const asset = readUserAppBundleAsset(req.user!.username, appId, assetRel || 'index.html');
+      if (!asset) {
+        res.status(404).send('Bundle asset not found.');
+        return;
+      }
+      res.setHeader('Content-Type', asset.mime);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'no-cache');
+      // Isolate hosted bundle scripts safely while supporting ES modules, relative assets, and inline bootstrap
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'none'"
+      );
+      if (req.method === 'HEAD') {
+        res.status(200).end();
+        return;
+      }
+      res.send(asset.buffer);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid bundle asset path.' });
+    }
+  });
+
   // ── Auth Routes ─────────────────────────────────────────────────────────
   app.get('/api/auth/status', (req: AuthenticatedRequest, res) => {
     const users = loadUsers();
@@ -210,11 +301,12 @@ async function bootstrap() {
   });
 
   app.post('/api/auth/setup', authLimiter, async (req: AuthenticatedRequest, res) => {
+    if (isSetupInProgress() || loadUsers().length > 0) {
+      res.status(409).json({ error: 'Workspace administrator has already been configured.' });
+      return;
+    }
+    setSetupInProgress(true);
     try {
-      if (loadUsers().length > 0) {
-        res.status(409).json({ error: 'Workspace administrator has already been configured.' });
-        return;
-      }
       const { username, password, displayName } = req.body || {};
       const user = await createUserRecord({
         username: String(username || ''),
@@ -235,6 +327,8 @@ async function bootstrap() {
       res.status(201).json({ user });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Setup failed.' });
+    } finally {
+      setSetupInProgress(false);
     }
   });
 
@@ -244,7 +338,9 @@ async function bootstrap() {
       const password = String(req.body?.password || '');
       const users = loadUsers();
       const found = users.find((u) => u.username === username);
-      if (!found || !(await verifyPassword(password, found.passwordHash))) {
+      const hashToCheck = found ? found.passwordHash : getDummyPasswordHash();
+      const passwordOk = await verifyPassword(password, hashToCheck);
+      if (!found || !passwordOk) {
         appendAuditEvent({
           actorUsername: username || 'unknown',
           category: 'auth',

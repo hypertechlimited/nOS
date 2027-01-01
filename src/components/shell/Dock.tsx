@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Grid, LayoutGrid, Trash2 } from 'lucide-react';
+import { Grid, LayoutGrid, Share2, Trash2 } from 'lucide-react';
 import { APP_MAP } from '../../lib/apps';
 import { formatBadgeCount } from '../../lib/notifications';
 import { computeDockWaveTransform } from '../../lib/physics';
+import { getShellProfileChrome } from '../../lib/windowManager';
 import type { AppId, UserSettings, WindowLaunchArgs, WindowState } from '../../types/os';
 import { AppIconBadge } from '../AppIconBadge';
 import { AppContextMenu, type AppMenuTarget } from './AppContextMenu';
@@ -21,6 +22,7 @@ interface DockProps {
   onOpenWidgets?: () => void;
   onOpenTrash?: () => void;
   onDropToTrash?: (path: string) => void;
+  onHandoffFocused?: () => void;
   onOpenApp: (appId: AppId, args?: WindowLaunchArgs, opts?: { forceNewWindow?: boolean }) => void;
   onSetDockMenu: (menu: AppMenuTarget | null) => void;
   onCloseAllOfApp: (appId: AppId) => void;
@@ -47,6 +49,7 @@ export const Dock: React.FC<DockProps> = ({
   onOpenWidgets,
   onOpenTrash,
   onDropToTrash,
+  onHandoffFocused,
   onOpenApp,
   onSetDockMenu,
   onCloseAllOfApp,
@@ -59,18 +62,20 @@ export const Dock: React.FC<DockProps> = ({
   const [trashDragOver, setTrashDragOver] = useState(false);
   const navRef = useRef<HTMLElement | null>(null);
   const restingCentersRef = useRef<Record<string, number>>({});
+  const shellChrome = getShellProfileChrome(settings.shellProfile || 'hybrid');
   const iconsAnimated = settings.animateIcons !== false && !settings.reducedMotion;
-  const waveEnabled = !isMobile && iconsAnimated;
+  const waveEnabled = !isMobile && iconsAnimated && shellChrome.enableWaveZoom;
+  const bounceEnabled = iconsAnimated && shellChrome.enableBounce;
 
   useEffect(() => {
-    if (!bounceAppId || !iconsAnimated) return;
+    if (!bounceAppId || !bounceEnabled) return;
     setLocalBounce(bounceAppId);
     const t = window.setTimeout(() => setLocalBounce((cur) => (cur === bounceAppId ? null : cur)), 650);
     return () => window.clearTimeout(t);
-  }, [bounceAppId, iconsAnimated]);
+  }, [bounceAppId, bounceEnabled]);
 
   const triggerBounce = (key: string) => {
-    if (!iconsAnimated) return;
+    if (!bounceEnabled) return;
     setLocalBounce(null);
     window.requestAnimationFrame(() => {
       setLocalBounce(key);
@@ -117,8 +122,18 @@ export const Dock: React.FC<DockProps> = ({
 
   const launcherWave = getWaveMetrics('__launcher__');
   const widgetsWave = getWaveMetrics('__widgets__');
+  const handoffWave = getWaveMetrics('__handoff__');
   const trashWave = getWaveMetrics('__trash__');
   const showTrash = settings.showDockTrash !== false;
+  const isEdgeBar = !isMobile && (shellChrome.dockShape === 'taskbar' || shellChrome.dockShape === 'bar');
+  const navShapeCls =
+    shellChrome.dockShape === 'taskbar'
+      ? 'w-full justify-center rounded-none border-x-0 border-b-0 px-3 py-1.5 md:h-[52px]'
+      : shellChrome.dockShape === 'bar'
+        ? 'w-full justify-center rounded-none border-x-0 border-b-0 px-3 py-1 md:h-[48px]'
+        : shellChrome.dockShape === 'spatial-pill'
+          ? 'rounded-[22px] px-3 py-1.5 md:h-[58px] ring-1 ring-[var(--nos-primary)]/25'
+          : 'rounded-2xl px-2.5 py-1.5 md:h-[56px]';
 
   return (
     <>
@@ -134,9 +149,15 @@ export const Dock: React.FC<DockProps> = ({
         onInspectApp={onInspectApp}
       />
 
-      <div className="nos-dock-wrap pointer-events-none fixed inset-x-0 bottom-0 z-50 flex items-end justify-center px-2">
+      <div
+        className={`nos-dock-wrap pointer-events-none fixed inset-x-0 bottom-0 z-50 flex items-end justify-center ${
+          isEdgeBar ? 'px-0 pb-0' : 'px-2'
+        } ${!isMobile && settings.dockAutoCollapse ? 'group/dock' : ''}`}
+        style={isEdgeBar ? { paddingBottom: 'env(safe-area-inset-bottom, 0px)' } : undefined}
+      >
         <nav
           ref={navRef}
+          data-dock-shape={shellChrome.dockShape}
           onClick={(e) => e.stopPropagation()}
           onPointerEnter={(e) => {
             if (!waveEnabled) return;
@@ -159,7 +180,9 @@ export const Dock: React.FC<DockProps> = ({
             gap: `${DESKTOP_GAP_PX}px`,
             boxShadow: 'var(--nos-shadow-focused)',
           }}
-          className="nos-glass-strong pointer-events-auto flex max-w-full items-end overflow-x-auto rounded-2xl px-2.5 py-1.5 md:h-[56px] md:overflow-visible"
+          className={`nos-glass-strong pointer-events-auto flex max-w-full items-end overflow-x-auto md:overflow-visible ${navShapeCls} ${
+            !isMobile && settings.dockAutoCollapse ? 'nos-dock-autohide' : ''
+          }`}
           aria-label="Application Dock"
         >
           <button
@@ -262,8 +285,14 @@ export const Dock: React.FC<DockProps> = ({
                 )}
                 {runCount > 0 && (
                   <span
-                    className={`absolute -bottom-1 h-1 rounded-full bg-[var(--nos-primary)] transition-[width,opacity] duration-[var(--nos-spring-ms)] ease-[var(--nos-ease)] ${
-                      runCount > 1 ? 'w-4 opacity-100' : isFocused ? 'w-3 opacity-100' : 'w-2 opacity-75'
+                    className={`absolute bg-[var(--nos-primary)] transition-[width,opacity] duration-[var(--nos-spring-ms)] ease-[var(--nos-ease)] ${
+                      shellChrome.indicatorStyle === 'line'
+                        ? `-bottom-0.5 h-[3px] rounded-[2px] ${isFocused ? 'w-5 opacity-100' : 'w-2.5 opacity-75'}`
+                        : shellChrome.indicatorStyle === 'bar'
+                          ? `-bottom-0.5 h-[2px] rounded-none ${isFocused ? 'w-6 opacity-100' : 'w-3 opacity-70'}`
+                          : shellChrome.indicatorStyle === 'pill'
+                            ? `-bottom-1 h-1 rounded-sm ${runCount > 1 ? 'w-5 opacity-100' : isFocused ? 'w-3.5 opacity-100' : 'w-2 opacity-75'}`
+                            : `-bottom-1 h-1 rounded-full ${runCount > 1 ? 'w-4 opacity-100' : isFocused ? 'w-3 opacity-100' : 'w-2 opacity-75'}`
                     }`}
                   />
                 )}
@@ -309,6 +338,44 @@ export const Dock: React.FC<DockProps> = ({
                 className="flex h-8 w-8 items-center justify-center rounded-[10px] border text-[var(--nos-primary)]"
               >
                 <LayoutGrid className="h-4 w-4" />
+              </span>
+            </button>
+          )}
+
+          {!isMobile && shellChrome.showHandoffShortcut && onHandoffFocused && (
+            <button
+              data-dock-key="__handoff__"
+              type="button"
+              onClick={() => {
+                triggerBounce('__handoff__');
+                onHandoffFocused();
+              }}
+              onPointerEnter={() => setHoveredKey('__handoff__')}
+              style={
+                waveEnabled
+                  ? {
+                      width: `${handoffWave.sizePx}px`,
+                      height: `${handoffWave.sizePx}px`,
+                      marginBottom: `${handoffWave.liftPx}px`,
+                    }
+                  : undefined
+              }
+              className={`group relative flex shrink-0 items-center justify-center rounded-xl hover:bg-[var(--nos-fill-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nos-primary)]/70 ${transitionCls} ${
+                localBounce === '__handoff__' ? 'nos-icon-bounce' : ''
+              } h-10 w-10`}
+              title="Harmony Super Device Window Handoff"
+              aria-label="Send focused window to Continuity device"
+            >
+              {hoveredKey === '__handoff__' && (
+                <span className="nos-glass-strong pointer-events-none absolute -top-9 whitespace-nowrap rounded-lg px-2 py-1 text-[10px] font-medium text-[var(--nos-text)] shadow-sm">
+                  Super Device
+                </span>
+              )}
+              <span
+                style={{ background: 'var(--nos-primary-soft)', borderColor: 'var(--nos-primary)' }}
+                className="flex h-8 w-8 items-center justify-center rounded-[10px] border text-[var(--nos-primary)]"
+              >
+                <Share2 className="h-4 w-4" />
               </span>
             </button>
           )}

@@ -15,6 +15,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { isStaticMode } from '../lib/staticMode';
+import { privacyMonitor } from '../services/privacyMonitor';
 import { realtimeClient, type RealtimeState } from '../services/realtimeClient';
 import type { AppRuntimeProps, CommChannelItem } from '../types/os';
 
@@ -94,6 +95,8 @@ export const MessengerApp: React.FC<AppRuntimeProps> = ({ user, layoutMode, noti
       for (const track of localStreamRef.current.getTracks()) track.stop();
       localStreamRef.current = null;
     }
+    privacyMonitor.setStateActivity('mic', false, 'Messenger');
+    privacyMonitor.setStateActivity('camera', false, 'Messenger');
     remoteStreamRef.current = null;
     if (localVideoRef.current) localVideoRef.current.srcObject = null;
     if (remoteVideoRef.current) remoteVideoRef.current.srcObject = null;
@@ -216,6 +219,16 @@ export const MessengerApp: React.FC<AppRuntimeProps> = ({ user, layoutMode, noti
 
   const startOutgoingCall = async (peerUserId: string, peerDisplayName: string, callKind: 'audio' | 'video') => {
     setMediaError(null);
+    if (privacyMonitor.isBlocked('mic')) {
+      privacyMonitor.recordBlockedAttempt('mic', 'Messenger', 'Audio call blocked by Security policy');
+      setMediaError('Microphone access is blocked in Security settings.');
+      return;
+    }
+    if (callKind === 'video' && privacyMonitor.isBlocked('camera')) {
+      privacyMonitor.recordBlockedAttempt('camera', 'Messenger', 'Video call blocked by Security policy');
+      setMediaError('Camera access is blocked in Security settings.');
+      return;
+    }
     if (!navigator.mediaDevices?.getUserMedia) {
       setMediaError('Audio/video calling is unavailable in this browser context.');
       return;
@@ -226,6 +239,10 @@ export const MessengerApp: React.FC<AppRuntimeProps> = ({ user, layoutMode, noti
         video: callKind === 'video',
       });
       localStreamRef.current = stream;
+      privacyMonitor.setStateActivity('mic', true, 'Messenger', `Call with ${peerDisplayName}`);
+      if (callKind === 'video') {
+        privacyMonitor.setStateActivity('camera', true, 'Messenger', `Video call with ${peerDisplayName}`);
+      }
       const callId = makeMessageId();
       const pc = createPeerConnection(peerUserId, callId, callKind);
       for (const track of stream.getTracks()) pc.addTrack(track, stream);
@@ -258,12 +275,26 @@ export const MessengerApp: React.FC<AppRuntimeProps> = ({ user, layoutMode, noti
     const incoming = callRef.current;
     if (!incoming || !incoming.offerSdp) return;
     setMediaError(null);
+    if (privacyMonitor.isBlocked('mic')) {
+      privacyMonitor.recordBlockedAttempt('mic', 'Messenger', 'Incoming call audio blocked by Security policy');
+      setMediaError('Microphone access is blocked in Security settings.');
+      return;
+    }
+    if (incoming.callKind === 'video' && privacyMonitor.isBlocked('camera')) {
+      privacyMonitor.recordBlockedAttempt('camera', 'Messenger', 'Incoming video blocked by Security policy');
+      setMediaError('Camera access is blocked in Security settings.');
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: true,
         video: incoming.callKind === 'video',
       });
       localStreamRef.current = stream;
+      privacyMonitor.setStateActivity('mic', true, 'Messenger', `Call with ${incoming.peerDisplayName}`);
+      if (incoming.callKind === 'video') {
+        privacyMonitor.setStateActivity('camera', true, 'Messenger', `Video call with ${incoming.peerDisplayName}`);
+      }
       const pc = createPeerConnection(incoming.peerUserId, incoming.callId, incoming.callKind);
       for (const track of stream.getTracks()) pc.addTrack(track, stream);
       await pc.setRemoteDescription(new RTCSessionDescription(incoming.offerSdp));
@@ -310,6 +341,7 @@ export const MessengerApp: React.FC<AppRuntimeProps> = ({ user, layoutMode, noti
     if (!stream || !call) return;
     const nextMuted = !call.muted;
     for (const track of stream.getAudioTracks()) track.enabled = !nextMuted;
+    privacyMonitor.setStateActivity('mic', !nextMuted, 'Messenger', nextMuted ? 'Muted' : `Call with ${call.peerDisplayName}`);
     setCall({ ...call, muted: nextMuted });
   };
 
@@ -318,6 +350,7 @@ export const MessengerApp: React.FC<AppRuntimeProps> = ({ user, layoutMode, noti
     if (!stream || !call) return;
     const nextOff = !call.cameraOff;
     for (const track of stream.getVideoTracks()) track.enabled = !nextOff;
+    privacyMonitor.setStateActivity('camera', !nextOff, 'Messenger', nextOff ? 'Camera off' : `Video call with ${call.peerDisplayName}`);
     setCall({ ...call, cameraOff: nextOff });
   };
 

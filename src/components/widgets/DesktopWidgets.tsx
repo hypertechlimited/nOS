@@ -5,28 +5,37 @@ import {
   CalendarDays,
   Check,
   CheckSquare,
+  ChevronDown,
+  ChevronRight,
   Clock,
   CloudSun,
+  Cpu,
   GripHorizontal,
+  Leaf,
   Music2,
   Pause,
   Play,
   Plus,
   RotateCcw,
   StickyNote,
+  Sun,
   Timer,
   Trash2,
   X,
+  Zap,
 } from 'lucide-react';
 import type {
   AppId,
   DesktopWidgetConfig,
   DesktopWidgetKind,
+  KernelPowerProfile,
   UserSettings,
   WeatherSettings,
 } from '../../types/os';
 import { DEFAULT_WEATHER } from '../../types/os';
 import { nativeKernel } from '../../services/kernel';
+import { batteryService, formatBatteryDuration } from '../../services/batteryService';
+import { platformHal } from '../../services/hal';
 import { describeWeatherCode, formatTemp, loadWeatherForecast, type WeatherForecast } from '../../lib/weather';
 import { timerService, type TimerServiceState } from '../../services/timerService';
 import { nowPlayingService, type NowPlayingSnapshot } from '../../services/nowPlayingService';
@@ -56,13 +65,13 @@ export const WIDGET_CATALOG: WidgetMeta[] = [
 export const DEFAULT_WIDGETS: DesktopWidgetConfig[] = [
   { id: 'w-notes', kind: 'notes', enabled: true, x: 980, y: 24 },
   { id: 'w-clock', kind: 'clock', enabled: true, x: 980, y: 236 },
+  { id: 'w-battery', kind: 'battery', enabled: true, x: 720, y: 24 },
   { id: 'w-sysmon', kind: 'sysmon', enabled: true, x: 980, y: 374 },
-  { id: 'w-tasks', kind: 'tasks', enabled: false, x: 720, y: 24 },
-  { id: 'w-weather', kind: 'weather', enabled: false, x: 720, y: 240 },
-  { id: 'w-calendar', kind: 'calendar', enabled: false, x: 720, y: 374 },
+  { id: 'w-tasks', kind: 'tasks', enabled: false, x: 720, y: 210 },
+  { id: 'w-weather', kind: 'weather', enabled: false, x: 720, y: 360 },
+  { id: 'w-calendar', kind: 'calendar', enabled: false, x: 460, y: 374 },
   { id: 'w-timer', kind: 'timer', enabled: false, x: 460, y: 24 },
-  { id: 'w-battery', kind: 'battery', enabled: false, x: 460, y: 170 },
-  { id: 'w-music', kind: 'music', enabled: false, x: 460, y: 295 },
+  { id: 'w-music', kind: 'music', enabled: false, x: 460, y: 240 },
 ];
 
 export function resolveWidgetConfigs(saved?: DesktopWidgetConfig[]): DesktopWidgetConfig[] {
@@ -352,31 +361,147 @@ const TimerCard: React.FC = () => {
   );
 };
 
-const BatteryCard: React.FC = () => {
-  const [info, setInfo] = useState<{ level: number; charging: boolean } | null>(null);
+const BatteryCard: React.FC<{
+  settings: UserSettings;
+  updateSettings: (patch: Partial<UserSettings>) => Promise<void>;
+}> = ({ settings, updateSettings }) => {
+  const [snap, setSnap] = useState(() => batteryService.getSnapshot());
+  const [profile, setProfile] = useState<KernelPowerProfile>(() => nativeKernel.getPowerProfile());
+  const [wakeActive, setWakeActive] = useState(() => platformHal.power.isWakeLockActive());
+  const wakeSupported = platformHal.power.isWakeLockSupported();
+
   useEffect(() => {
-    const nav = navigator as Navigator & { getBattery?: () => Promise<{ level: number; charging: boolean }> };
-    if (typeof nav.getBattery === 'function') {
-      nav.getBattery().then((b) => setInfo({ level: Math.round(b.level * 100), charging: b.charging })).catch(() => {});
-    }
+    const u1 = batteryService.subscribe(() => setSnap(batteryService.getSnapshot()));
+    const u2 = nativeKernel.subscribe(() => setProfile(nativeKernel.getPowerProfile()));
+    const u3 = platformHal.subscribe(() => setWakeActive(platformHal.power.isWakeLockActive()));
+    return () => {
+      u1();
+      u2();
+      u3();
+    };
   }, []);
-  const pct = info?.level ?? 100;
+
+  const pct = snap.levelPercent ?? 100;
+  const eta = snap.charging
+    ? formatBatteryDuration(snap.chargingTime)
+    : formatBatteryDuration(snap.dischargingTime);
+  const autoEco = settings.autoEcoEnabled !== false;
+  const threshold = settings.autoEcoThresholdPercent ?? 20;
+
+  // Build simple SVG sparkline path from rolling history
+  const points = snap.history.length >= 2 ? snap.history : [];
+  const sparkPath = points
+    .map((p, i) => {
+      const x = (i / Math.max(1, points.length - 1)) * 180;
+      const y = 26 - (Math.max(0, Math.min(100, p.levelPercent)) / 100) * 22;
+      return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(' ');
+
   return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between">
-        <span className="font-mono-tabular text-xl font-semibold text-[var(--nos-text)]">{pct}%</span>
-        <span className="text-[11px] text-[var(--nos-muted)]">
-          {info ? (info.charging ? 'Charging' : 'On battery') : 'AC / Host power'}
-        </span>
+    <div className="space-y-2.5">
+      <div className="flex items-end justify-between">
+        <div>
+          <span className="font-mono-tabular text-xl font-semibold text-[var(--nos-text)]">
+            {snap.supported && snap.levelPercent !== null ? `${snap.levelPercent}%` : 'AC'}
+          </span>
+          <span className="ml-1.5 text-[10.5px] text-[var(--nos-muted)]">
+            {snap.supported ? (snap.charging ? 'Charging' : 'Battery') : 'Host power'}
+          </span>
+        </div>
+        {eta && (
+          <span className="font-mono-tabular text-[10px] text-[var(--nos-muted)]">
+            {snap.charging ? `Full ${eta}` : `${eta} left`}
+          </span>
+        )}
       </div>
+
       <div className="h-2 w-full overflow-hidden rounded-full" style={{ background: 'var(--nos-fill-active)' }}>
         <div
           className="h-full rounded-full transition-all"
           style={{
             width: `${pct}%`,
-            background: pct < 20 ? 'var(--nos-danger)' : 'var(--nos-success)',
+            background: snap.charging
+              ? 'var(--nos-success)'
+              : pct <= 20
+              ? 'var(--nos-danger)'
+              : pct <= 35
+              ? 'var(--nos-warning)'
+              : 'var(--nos-primary)',
           }}
         />
+      </div>
+
+      {points.length >= 2 && (
+        <svg viewBox="0 0 180 28" className="h-7 w-full" aria-label="Battery runtime trend">
+          <path
+            d={sparkPath}
+            fill="none"
+            stroke="var(--nos-primary)"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      )}
+
+      <div className="grid grid-cols-3 gap-1">
+        {(
+          [
+            ['eco', 'Eco', Leaf],
+            ['balanced', 'Bal', Cpu],
+            ['performance', 'Perf', Zap],
+          ] as const
+        ).map(([id, label, Icon]) => {
+          const active = profile === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => {
+                nativeKernel.setPowerProfile(id);
+                void updateSettings({ powerProfile: id });
+              }}
+              className={`flex items-center justify-center gap-1 rounded-lg border py-1 text-[10px] font-medium transition ${
+                active
+                  ? 'border-[var(--nos-primary)]/60 bg-[var(--nos-primary)]/20 text-[var(--nos-text)]'
+                  : 'border-[var(--nos-border)] bg-[var(--nos-fill)] text-[var(--nos-muted)] hover:text-[var(--nos-text)]'
+              }`}
+            >
+              <Icon className="h-3 w-3" />
+              {label}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="flex items-center justify-between gap-2 pt-0.5 text-[10.5px]">
+        <button
+          type="button"
+          onClick={() => void updateSettings({ autoEcoEnabled: !autoEco })}
+          className={`rounded-lg px-1.5 py-0.5 transition ${
+            autoEco
+              ? 'bg-[var(--nos-success)]/15 text-[var(--nos-text-success)]'
+              : 'bg-[var(--nos-fill)] text-[var(--nos-muted)]'
+          }`}
+          title={`Auto-switch to Eco at <= ${threshold}%`}
+        >
+          Auto-Eco {autoEco ? `≤${threshold}%` : 'Off'}
+        </button>
+        <button
+          type="button"
+          disabled={!wakeSupported}
+          onClick={() => void platformHal.power.setWakeLock(!wakeActive).catch(() => {})}
+          className={`flex items-center gap-1 rounded-lg px-1.5 py-0.5 transition disabled:opacity-45 ${
+            wakeActive
+              ? 'bg-amber-500/20 text-amber-200'
+              : 'bg-[var(--nos-fill)] text-[var(--nos-muted)] hover:text-[var(--nos-text)]'
+          }`}
+          title="Keep Screen Awake"
+        >
+          <Sun className="h-3 w-3" />
+          {wakeActive ? 'Awake' : 'Sleep OK'}
+        </button>
       </div>
     </div>
   );
@@ -474,13 +599,18 @@ export const DesktopWidgetsLayer: React.FC<DesktopWidgetsLayerProps> = ({
     updateSettings({ widgets: next });
   };
 
+  const toggleCollapseWidget = (id: string) => {
+    const next = widgets.map((w) => (w.id === id ? { ...w, collapsed: !w.collapsed } : w));
+    updateSettings({ widgets: next });
+  };
+
   return (
     <div
       ref={containerRef}
       aria-label="Desktop Widgets"
       className="pointer-events-none absolute inset-0 z-[2] hidden md:block overflow-hidden"
     >
-      {activeWidgets.map((w) => {
+      {activeWidgets.map((w, idx) => {
         const meta = WIDGET_CATALOG.find((m) => m.kind === w.kind)!;
         const Icon = meta.icon;
         const def = DEFAULT_WIDGETS.find((d) => d.kind === w.kind);
@@ -490,11 +620,19 @@ export const DesktopWidgetsLayer: React.FC<DesktopWidgetsLayerProps> = ({
         const baseX = def && w.x === def.x ? containerW - colRightOffset : w.x;
         const clampedX = Math.max(12, Math.min(containerW - 264, livePos[w.id]?.x ?? baseX));
         const posY = Math.max(12, livePos[w.id]?.y ?? w.y);
+        const isCollapsed = Boolean(w.collapsed);
 
         return (
           <section
             key={w.id}
-            style={{ left: clampedX, top: posY, width: 248 }}
+            style={
+              {
+                left: clampedX,
+                top: posY,
+                width: 248,
+                '--nos-widget-idx': idx,
+              } as React.CSSProperties
+            }
             className="nos-widget-card pointer-events-auto absolute rounded-2xl p-3"
           >
             <header
@@ -502,13 +640,22 @@ export const DesktopWidgetsLayer: React.FC<DesktopWidgetsLayerProps> = ({
                 if ((e.target as HTMLElement).closest('button')) return;
                 setDragging({ id: w.id, startX: e.clientX, startY: e.clientY, origX: clampedX, origY: posY });
               }}
-              className="mb-2 flex cursor-grab items-center justify-between gap-2 active:cursor-grabbing"
+              className={`${isCollapsed ? '' : 'mb-2'} flex cursor-grab items-center justify-between gap-2 active:cursor-grabbing`}
             >
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--nos-text)]">
-                <Icon className="h-3.5 w-3.5 text-[var(--nos-primary)]" />
-                <span>{meta.name}</span>
+              <div className="flex min-w-0 items-center gap-1.5 text-[11px] font-semibold text-[var(--nos-text)]">
+                <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--nos-primary)]" />
+                <span className="truncate">{meta.name}</span>
               </div>
-              <div className="flex items-center gap-0.5 text-[var(--nos-muted)]">
+              <div className="flex shrink-0 items-center gap-0.5 text-[var(--nos-muted)]">
+                <button
+                  type="button"
+                  onClick={() => toggleCollapseWidget(w.id)}
+                  className="rounded-md p-0.5 transition hover:bg-[var(--nos-fill-hover)] hover:text-[var(--nos-text)]"
+                  aria-label={isCollapsed ? `Expand ${meta.name} widget` : `Collapse ${meta.name} widget`}
+                  title={isCollapsed ? 'Expand widget' : 'Collapse widget'}
+                >
+                  {isCollapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                </button>
                 <GripHorizontal className="h-3.5 w-3.5 opacity-60" />
                 <button
                   type="button"
@@ -521,15 +668,19 @@ export const DesktopWidgetsLayer: React.FC<DesktopWidgetsLayerProps> = ({
               </div>
             </header>
 
-            {w.kind === 'notes' && <NotesCard />}
-            {w.kind === 'clock' && <ClockCard settings={settings} />}
-            {w.kind === 'weather' && <WeatherCard weather={settings.weather} />}
-            {w.kind === 'sysmon' && <KernelMonCard openApp={openApp} />}
-            {w.kind === 'calendar' && <CalendarCard />}
-            {w.kind === 'tasks' && <TasksCard />}
-            {w.kind === 'timer' && <TimerCard />}
-            {w.kind === 'battery' && <BatteryCard />}
-            {w.kind === 'music' && <MusicCard openApp={openApp} />}
+            {!isCollapsed && (
+              <>
+                {w.kind === 'notes' && <NotesCard />}
+                {w.kind === 'clock' && <ClockCard settings={settings} />}
+                {w.kind === 'weather' && <WeatherCard weather={settings.weather} />}
+                {w.kind === 'sysmon' && <KernelMonCard openApp={openApp} />}
+                {w.kind === 'calendar' && <CalendarCard />}
+                {w.kind === 'tasks' && <TasksCard />}
+                {w.kind === 'timer' && <TimerCard />}
+                {w.kind === 'battery' && <BatteryCard settings={settings} updateSettings={updateSettings} />}
+                {w.kind === 'music' && <MusicCard openApp={openApp} />}
+              </>
+            )}
           </section>
         );
       })}

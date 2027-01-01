@@ -1,5 +1,6 @@
 import type { ClipboardEntry } from '../types/os';
 import { nativeKernel } from './kernel';
+import { privacyMonitor } from './privacyMonitor';
 
 const STORAGE_KEY = 'nos:clipboard:v1';
 const MAX_ENTRIES = 30;
@@ -60,6 +61,10 @@ class ClipboardService {
   async copyText(text: string, source = 'nOS'): Promise<void> {
     const clean = String(text);
     if (!clean) return;
+    if (privacyMonitor.isBlocked('clipboard')) {
+      privacyMonitor.recordBlockedAttempt('clipboard', source, 'Clipboard write blocked by Security policy');
+      return;
+    }
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(clean).catch(() => {});
     }
@@ -69,6 +74,11 @@ class ClipboardService {
   recordText(text: string, source = 'nOS'): void {
     const clean = String(text);
     if (!clean.trim()) return;
+    if (privacyMonitor.isBlocked('clipboard')) {
+      privacyMonitor.recordBlockedAttempt('clipboard', source, 'Clipboard capture blocked by Security policy');
+      return;
+    }
+    privacyMonitor.recordPulse('clipboard', source, `Copied ${clean.length} chars`, 2200);
     const existing = this.entries.find((e) => e.text === clean);
     const entry: ClipboardEntry = {
       id: existing?.id || `clip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,

@@ -80,8 +80,12 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
 
   const toggleWakeLock = async () => {
     if (!platformHal.power.isWakeLockSupported()) return;
-    const next = await platformHal.power.setWakeLock(!wakeLockActive);
-    setWakeLockActive(next);
+    try {
+      const next = await platformHal.power.setWakeLock(!wakeLockActive);
+      setWakeLockActive(next);
+    } catch {
+      // Blocked by Security settings or unsupported host
+    }
   };
 
   const lightTheme = isLightTheme(settings.theme);
@@ -96,13 +100,13 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
       >
       {/* Mobile-only pane switcher so Applications grid and Quick Control never squash each other */}
       <div className="mb-3 flex shrink-0 items-center justify-between gap-2 md:hidden">
-        <div className="grid flex-1 grid-cols-2 gap-1 rounded-xl border border-[var(--nos-border)] bg-black/20 p-1">
+        <div className="grid flex-1 grid-cols-2 gap-1 rounded-xl border border-[var(--nos-border)] bg-[var(--nos-input-bg)] p-1">
           <button
             type="button"
             onClick={() => setMobileTab('apps')}
             className={`rounded-lg py-1.5 text-[11px] font-medium transition-colors ${
               mobileTab === 'apps'
-                ? 'bg-[var(--nos-primary)] text-[#06101f] font-semibold'
+                ? 'bg-[var(--nos-primary)] text-[var(--nos-primary-fg)] font-semibold'
                 : 'text-[var(--nos-muted)]'
             }`}
           >
@@ -113,7 +117,7 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
             onClick={() => setMobileTab('control')}
             className={`rounded-lg py-1.5 text-[11px] font-medium transition-colors ${
               mobileTab === 'control'
-                ? 'bg-[var(--nos-primary)] text-[#06101f] font-semibold'
+                ? 'bg-[var(--nos-primary)] text-[var(--nos-primary-fg)] font-semibold'
                 : 'text-[var(--nos-muted)]'
             }`}
           >
@@ -194,14 +198,8 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
                   />
                   <span className="max-w-full truncate text-[11px] font-medium">{app.name}</span>
                   {app.tier !== 'core' && (
-                    <span
-                      className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide ${
-                        app.tier === 'beta'
-                          ? 'bg-amber-500/15 text-amber-300 border border-amber-400/25'
-                          : 'bg-sky-500/15 text-sky-300 border border-sky-400/25'
-                      }`}
-                    >
-                      {app.tier}
+                    <span className="text-[9.5px] font-medium tracking-wide text-[var(--nos-muted)]">
+                      {app.tier === 'beta' ? 'Beta' : 'Lab'}
                     </span>
                   )}
                 </button>
@@ -211,7 +209,7 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
                     e.stopPropagation();
                     onOpenApp(app.id, undefined, { forceNewWindow: true });
                   }}
-                  className="absolute right-1.5 top-1.5 hidden h-5 w-5 items-center justify-center rounded-md bg-black/60 text-white/90 hover:bg-[var(--nos-primary)] hover:text-[#06101f] group-hover:flex"
+                  className="absolute right-1.5 top-1.5 hidden h-5 w-5 items-center justify-center rounded-md bg-black/60 text-white/90 hover:bg-[var(--nos-primary)] hover:text-[var(--nos-primary-fg)] group-hover:flex"
                   title={`Open new ${app.name} window`}
                 >
                   <Plus className="h-3 w-3" />

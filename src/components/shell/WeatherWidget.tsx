@@ -20,6 +20,7 @@ import {
   Thermometer,
   Wind,
 } from 'lucide-react';
+import { privacyMonitor } from '../../services/privacyMonitor';
 import {
   describeWeatherCode,
   formatDayLabel,
@@ -164,14 +165,22 @@ export const WeatherWidget: React.FC<WeatherWidgetProps> = ({
   };
 
   const handleGeolocate = () => {
+    if (privacyMonitor.isBlocked('location')) {
+      privacyMonitor.recordBlockedAttempt('location', 'Weather', 'Weather geolocation blocked by Security policy');
+      setPickerOpen(true);
+      onNotify('Location access is blocked in Security settings. Pick a city manually.', 'warning');
+      return;
+    }
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       setPickerOpen(true);
       onNotify('Geolocation is unavailable in this browser. Choose a city manually.', 'warning');
       return;
     }
     setLocating(true);
+    const stopLoc = privacyMonitor.startActivity('location', 'Weather', 'Fetching local weather position');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        stopLoc();
         setLocating(false);
         void applyLocation({
           lat: Math.round(pos.coords.latitude * 1000) / 1000,
@@ -183,6 +192,7 @@ export const WeatherWidget: React.FC<WeatherWidgetProps> = ({
         onNotify('Updated weather location from device.', 'success');
       },
       (geoErr) => {
+        stopLoc();
         setLocating(false);
         setPickerOpen(true);
         const msg =

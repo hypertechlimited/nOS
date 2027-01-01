@@ -6,9 +6,14 @@ export type SpringPresetId =
   | 'fluid'
   | 'tactile'
   | 'velvet'
-  | 'springy';
+  | 'springy'
+  | 'magnetic'
+  | 'detent'
+  | 'zen';
 
-export type MotionExpression = 'subtle' | 'balanced' | 'expressive' | 'playful';
+export type MotionExpression = 'subtle' | 'balanced' | 'expressive' | 'playful' | 'dramatic';
+
+export type MotionEmotion = 'calm' | 'focused' | 'warm' | 'kinetic' | 'playful' | 'zen';
 
 export interface ExpressionConfig {
   id: MotionExpression;
@@ -18,6 +23,21 @@ export interface ExpressionConfig {
   pressScale: number;
   hoverLiftPx: number;
   speedScale: number;
+  staggerMs: number;
+}
+
+export interface EmotionConfig {
+  id: MotionEmotion;
+  label: string;
+  tagline: string;
+  description: string;
+  recommendedPreset: SpringPresetId;
+  recommendedExpression: MotionExpression;
+  stiffnessFactor: number;
+  dampingFactor: number;
+  glowIntensity: number;
+  staggerBaseMs: number;
+  tiltStrength: number;
 }
 
 export const MOTION_EXPRESSIONS: Record<MotionExpression, ExpressionConfig> = {
@@ -29,6 +49,7 @@ export const MOTION_EXPRESSIONS: Record<MotionExpression, ExpressionConfig> = {
     pressScale: 0.99,
     hoverLiftPx: 0.5,
     speedScale: 0.85,
+    staggerMs: 18,
   },
   balanced: {
     id: 'balanced',
@@ -38,6 +59,7 @@ export const MOTION_EXPRESSIONS: Record<MotionExpression, ExpressionConfig> = {
     pressScale: 0.975,
     hoverLiftPx: 1.5,
     speedScale: 1,
+    staggerMs: 32,
   },
   expressive: {
     id: 'expressive',
@@ -47,6 +69,7 @@ export const MOTION_EXPRESSIONS: Record<MotionExpression, ExpressionConfig> = {
     pressScale: 0.955,
     hoverLiftPx: 2.5,
     speedScale: 1.12,
+    staggerMs: 44,
   },
   playful: {
     id: 'playful',
@@ -56,6 +79,98 @@ export const MOTION_EXPRESSIONS: Record<MotionExpression, ExpressionConfig> = {
     pressScale: 0.94,
     hoverLiftPx: 3.5,
     speedScale: 1.25,
+    staggerMs: 56,
+  },
+  dramatic: {
+    id: 'dramatic',
+    label: 'Dramatic',
+    description: 'Cinematic spatial depth, crisp recoil, and pronounced cascade',
+    hoverScale: 1.052,
+    pressScale: 0.925,
+    hoverLiftPx: 4.5,
+    speedScale: 1.35,
+    staggerMs: 68,
+  },
+};
+
+export const MOTION_EMOTIONS: Record<MotionEmotion, EmotionConfig> = {
+  focused: {
+    id: 'focused',
+    label: 'Focused',
+    tagline: 'Clean & decisive',
+    description: 'Low-distraction precision with crisp edges and steady rhythm',
+    recommendedPreset: 'snappy',
+    recommendedExpression: 'balanced',
+    stiffnessFactor: 1.08,
+    dampingFactor: 1.12,
+    glowIntensity: 0.72,
+    staggerBaseMs: 24,
+    tiltStrength: 0.55,
+  },
+  calm: {
+    id: 'calm',
+    label: 'Calm',
+    tagline: 'Breathable & serene',
+    description: 'Soft deceleration and gentle ambient presence for long sessions',
+    recommendedPreset: 'velvet',
+    recommendedExpression: 'subtle',
+    stiffnessFactor: 0.82,
+    dampingFactor: 1.18,
+    glowIntensity: 0.6,
+    staggerBaseMs: 42,
+    tiltStrength: 0.4,
+  },
+  warm: {
+    id: 'warm',
+    label: 'Warm',
+    tagline: 'Human & organic',
+    description: 'Supple editorial motion with inviting glow and smooth follow-through',
+    recommendedPreset: 'fluid',
+    recommendedExpression: 'expressive',
+    stiffnessFactor: 0.94,
+    dampingFactor: 0.98,
+    glowIntensity: 1.05,
+    staggerBaseMs: 38,
+    tiltStrength: 0.85,
+  },
+  kinetic: {
+    id: 'kinetic',
+    label: 'Kinetic',
+    tagline: 'Immediate & athletic',
+    description: 'High-response torque, tight detents, and snappy cascade timing',
+    recommendedPreset: 'detent',
+    recommendedExpression: 'expressive',
+    stiffnessFactor: 1.24,
+    dampingFactor: 0.92,
+    glowIntensity: 1.15,
+    staggerBaseMs: 22,
+    tiltStrength: 1.1,
+  },
+  playful: {
+    id: 'playful',
+    label: 'Playful',
+    tagline: 'Lively & buoyant',
+    description: 'Buoyant overshoot, vivid magnetic pull, and expressive bounce',
+    recommendedPreset: 'elastic',
+    recommendedExpression: 'playful',
+    stiffnessFactor: 1.04,
+    dampingFactor: 0.78,
+    glowIntensity: 1.28,
+    staggerBaseMs: 48,
+    tiltStrength: 1.25,
+  },
+  zen: {
+    id: 'zen',
+    label: 'Zen',
+    tagline: 'Weightless stillness',
+    description: 'Zero-overshoot floating settle tuned for deep reading and code',
+    recommendedPreset: 'zen',
+    recommendedExpression: 'subtle',
+    stiffnessFactor: 0.76,
+    dampingFactor: 1.32,
+    glowIntensity: 0.45,
+    staggerBaseMs: 36,
+    tiltStrength: 0.25,
   },
 };
 
@@ -151,11 +266,48 @@ export const SPRING_PRESETS: Record<SpringPresetId, SpringConfig> = {
     cssCurve: 'cubic-bezier(0.32, 1.78, 0.58, 1)',
     durationMs: 280,
   },
+  magnetic: {
+    id: 'magnetic',
+    label: 'Magnetic Pull',
+    description: 'Pointer-attractive glide with poised settle',
+    stiffness: 310,
+    damping: 21,
+    mass: 0.95,
+    cssCurve: 'cubic-bezier(0.22, 1.32, 0.36, 1)',
+    durationMs: 210,
+  },
+  detent: {
+    id: 'detent',
+    label: 'Precision Detent',
+    description: 'High-torque lock-in for productivity toolbars',
+    stiffness: 580,
+    damping: 36,
+    mass: 0.8,
+    cssCurve: 'cubic-bezier(0.1, 0.98, 0.22, 1)',
+    durationMs: 120,
+  },
+  zen: {
+    id: 'zen',
+    label: 'Zen Float',
+    description: 'Critically damped weightless ease with zero bounce',
+    stiffness: 185,
+    damping: 30,
+    mass: 1.15,
+    cssCurve: 'cubic-bezier(0.28, 0.88, 0.32, 1)',
+    durationMs: 290,
+  },
 };
 
 export interface SpringState {
   value: number;
   velocity: number;
+}
+
+export interface Spring2DState {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
 }
 
 /**
@@ -166,7 +318,8 @@ export function stepSpring(
   state: SpringState,
   target: number,
   preset: SpringPresetId = 'expressive',
-  dtSec = 1 / 60
+  dtSec = 1 / 60,
+  emotion: MotionEmotion = 'focused'
 ): SpringState {
   const safeTarget = Number.isFinite(target) ? target : 0;
   const safeVal = Number.isFinite(state.value) ? state.value : safeTarget;
@@ -175,6 +328,10 @@ export function stepSpring(
   const clampedDt = Math.min(0.05, Math.max(0.001, rawDt));
 
   const cfg = SPRING_PRESETS[preset] || SPRING_PRESETS.expressive;
+  const emo = MOTION_EMOTIONS[emotion] || MOTION_EMOTIONS.focused;
+  const effStiffness = cfg.stiffness * emo.stiffnessFactor;
+  const effDamping = cfg.damping * emo.dampingFactor;
+
   const maxSubStep = 0.008;
   const steps = Math.max(1, Math.ceil(clampedDt / maxSubStep));
   const subDt = clampedDt / steps;
@@ -183,8 +340,8 @@ export function stepSpring(
   let velocity = safeVel;
   for (let i = 0; i < steps; i += 1) {
     const displacement = value - safeTarget;
-    const springForce = -cfg.stiffness * displacement;
-    const dampingForce = -cfg.damping * velocity;
+    const springForce = -effStiffness * displacement;
+    const dampingForce = -effDamping * velocity;
     const accel = (springForce + dampingForce) / cfg.mass;
     velocity += accel * subDt;
     value += velocity * subDt;
@@ -197,6 +354,22 @@ export function stepSpring(
     return { value: safeTarget, velocity: 0 };
   }
   return { value, velocity };
+}
+
+/**
+ * Steps a coupled 2D spring state (useful for pointer orbits, ripples, and draggable surfaces).
+ */
+export function stepSpring2D(
+  state: Spring2DState,
+  targetX: number,
+  targetY: number,
+  preset: SpringPresetId = 'expressive',
+  dtSec = 1 / 60,
+  emotion: MotionEmotion = 'focused'
+): Spring2DState {
+  const sx = stepSpring({ value: state.x, velocity: state.vx }, targetX, preset, dtSec, emotion);
+  const sy = stepSpring({ value: state.y, velocity: state.vy }, targetY, preset, dtSec, emotion);
+  return { x: sx.value, y: sy.value, vx: sx.velocity, vy: sy.velocity };
 }
 
 /**
@@ -248,13 +421,20 @@ export function computeDockWaveTransform(
   if (dist >= radiusPx) {
     return { scale: 1, liftY: 0 };
   }
-  // Smooth cosine falloff yields natural harmonic bell curve
   const t = Math.cos((dist / radiusPx) * (Math.PI / 2));
   const influence = t * t;
   return {
     scale: Number((1 + (maxScale - 1) * influence).toFixed(3)),
     liftY: Number((-maxLiftPx * influence).toFixed(2)),
   };
+}
+
+/**
+ * Computes bounded stagger delay for list/grid entrance choreography.
+ */
+export function computeStaggerDelayMs(index: number, baseMs = 36, maxDelayMs = 360): number {
+  if (!Number.isFinite(index) || index <= 0 || baseMs <= 0) return 0;
+  return Math.min(maxDelayMs, Math.round(index * baseMs));
 }
 
 /**
@@ -268,24 +448,67 @@ export function getPhysicsCssVars(presetId: SpringPresetId = 'expressive'): Reco
   };
 }
 
+export interface MotionSystemOptions {
+  presetId?: SpringPresetId;
+  expression?: MotionExpression;
+  emotion?: MotionEmotion;
+  speed?: number;
+  reducedMotion?: boolean;
+}
+
 /**
- * Maps physics preset + expression level + speed multiplier to runtime CSS variables.
+ * Full motion, emotion & expression CSS token resolver.
+ */
+export function computeMotionSystemVars(options: MotionSystemOptions = {}): Record<string, string> {
+  const presetId = options.presetId || 'expressive';
+  const expression = options.expression || 'expressive';
+  const emotion = options.emotion || 'focused';
+  const speed = options.speed ?? 1;
+  const reduced = Boolean(options.reducedMotion);
+
+  const cfg = SPRING_PRESETS[presetId] || SPRING_PRESETS.expressive;
+  const expr = MOTION_EXPRESSIONS[expression] || MOTION_EXPRESSIONS.expressive;
+  const emo = MOTION_EMOTIONS[emotion] || MOTION_EMOTIONS.focused;
+
+  if (reduced) {
+    return {
+      '--nos-ease': 'linear',
+      '--nos-spring-ms': '1ms',
+      '--nos-stagger-ms': '0ms',
+      '--nos-expr-hover-scale': '1',
+      '--nos-expr-press-scale': '1',
+      '--nos-expr-lift': '0px',
+      '--nos-emotion-glow': '0',
+      '--nos-emotion-tilt': '0',
+    };
+  }
+
+  const clampedSpeed = Math.max(0.6, Math.min(1.6, Number.isFinite(speed) ? speed : 1));
+  const combinedSpeed = clampedSpeed * (expr.speedScale * 0.25 + 0.75) * (0.85 + emo.stiffnessFactor * 0.15);
+  const scaledMs = Math.round(cfg.durationMs / combinedSpeed);
+  const staggerMs = Math.round(((expr.staggerMs + emo.staggerBaseMs) / 2) / clampedSpeed);
+
+  return {
+    '--nos-ease': cfg.cssCurve,
+    '--nos-spring-ms': `${Math.max(80, Math.min(480, scaledMs))}ms`,
+    '--nos-stagger-ms': `${Math.max(10, Math.min(90, staggerMs))}ms`,
+    '--nos-expr-hover-scale': String(expr.hoverScale),
+    '--nos-expr-press-scale': String(expr.pressScale),
+    '--nos-expr-lift': `-${expr.hoverLiftPx}px`,
+    '--nos-emotion-glow': emo.glowIntensity.toFixed(2),
+    '--nos-emotion-tilt': emo.tiltStrength.toFixed(2),
+  };
+}
+
+/**
+ * Backward-compatible wrapper mapping preset + expression + speed + optional emotion.
  */
 export function getExpressionCssVars(
   presetId: SpringPresetId = 'expressive',
   expression: MotionExpression = 'expressive',
-  speed = 1
+  speed = 1,
+  emotion: MotionEmotion = 'focused',
+  reducedMotion = false
 ): Record<string, string> {
-  const cfg = SPRING_PRESETS[presetId] || SPRING_PRESETS.expressive;
-  const expr = MOTION_EXPRESSIONS[expression] || MOTION_EXPRESSIONS.expressive;
-  const clampedSpeed = Math.max(0.6, Math.min(1.6, Number.isFinite(speed) ? speed : 1));
-  const scaledMs = Math.round(cfg.durationMs / (clampedSpeed * (expr.speedScale * 0.25 + 0.75)));
-  return {
-    '--nos-ease': cfg.cssCurve,
-    '--nos-spring-ms': `${Math.max(85, Math.min(480, scaledMs))}ms`,
-    '--nos-expr-hover-scale': String(expr.hoverScale),
-    '--nos-expr-press-scale': String(expr.pressScale),
-    '--nos-expr-lift': `-${expr.hoverLiftPx}px`,
-  };
+  return computeMotionSystemVars({ presetId, expression, emotion, speed, reducedMotion });
 }
-

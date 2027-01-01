@@ -2,7 +2,10 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Columns2, Copy, Cpu, Terminal as TermIcon } from 'lucide-react';
 import { apiFetch, formatBytes } from '../lib/api';
 import { APP_REGISTRY, findAppForFile } from '../lib/apps';
+import { evaluateUrlSafety } from '../lib/securityScanner';
 import { THEME_IDS } from '../lib/themes';
+import { clampWorkspaceIndex } from '../lib/windowManager';
+import { antivirusService } from '../services/antivirusService';
 import { clipboardService } from '../services/clipboardService';
 import { platformHal } from '../services/hal';
 import { nativeKernel } from '../services/kernel';
@@ -73,6 +76,10 @@ const COMMANDS = [
   'gpu',
   'runtime',
   'sysinfo',
+  'scan',
+  'shield',
+  'workspace',
+  'tiling',
 ];
 
 const THEMES: ThemeId[] = THEME_IDS;
@@ -117,6 +124,7 @@ export const TerminalApp: React.FC<AppRuntimeProps> = ({
   isFocused,
   args,
   user,
+  settings,
   layoutMode,
   openApp,
   updateSettings,
@@ -278,7 +286,7 @@ export const TerminalApp: React.FC<AppRuntimeProps> = ({
       else if (unique.length > 1) push(unique.join('  '), 'sys');
       return;
     }
-    if (['ls', 'cd', 'cat', 'head', 'tail', 'wc', 'grep', 'cp', 'mv', 'rm', 'stat', 'edit'].includes(cmd)) {
+    if (['ls', 'cd', 'cat', 'head', 'tail', 'wc', 'grep', 'cp', 'mv', 'rm', 'stat', 'edit', 'scan'].includes(cmd)) {
       try {
         const entries = await vfsList(cwd);
         const matches = entries
@@ -340,7 +348,8 @@ export const TerminalApp: React.FC<AppRuntimeProps> = ({
               'Services: ps, top, kill <id|app>, service [ls|start|stop|restart <id>], hal, clip [ls|copy <text>]',
               'Kernel:   kstat, mem, ipc [send <ch> <msg>], syscall, caps',
               'System:   sysinfo, whoami, date, uptime, runtime, wasm [n]',
-              'Shell:    echo <text>, open <app|file>, gpu, theme <liquid|paper|midnight|ocean|sunset>, clear',
+              'Shell:    echo <text>, open <app|file>, workspace [1-4], tiling [on|off], gpu, theme <id>, clear',
+              'Security: scan [quick|deep|<file>], shield <url>',
               'Redirect: <cmd> > <file> (overwrite) or <cmd> >> <file> (append)',
             ].join('\n')
           );
@@ -767,6 +776,70 @@ export const TerminalApp: React.FC<AppRuntimeProps> = ({
           );
           break;
         }
+        case 'scan': {
+          const targetArg = cmdArgs[0];
+          if (!targetArg || targetArg.toLowerCase() === 'quick' || targetArg.toLowerCase() === 'deep') {
+            const mode = targetArg?.toLowerCase() === 'deep' ? 'deep' : 'quick';
+            const report = await antivirusService.runVfsScan(mode);
+            const linesOut = [
+              `Antivirus ${mode.toUpperCase()} Scan · ${report.filesScanned} file(s) · ${report.durationMs}ms · ${report.flaggedFiles} flagged`,
+              ...report.items.map(
+                (i) =>
+                  `  [${i.riskLevel.toUpperCase()}] ${i.path} (${i.sha256.slice(0, 12)}) — ${i.findings.map((f) => f.title).join('; ')}`
+              ),
+            ];
+            emitOut(linesOut.join('\n'));
+          } else {
+            const resolved = resolveArg(targetArg);
+            const res = await antivirusService.scanVfsFile(resolved);
+            emitOut(
+              res.scan.clean
+                ? `CLEAN · ${resolved} · ${res.size}B · SHA-256 ${res.sha256.slice(0, 16)}`
+                : `FLAGGED [${res.scan.riskLevel.toUpperCase()}] · ${resolved} · SHA-256 ${res.sha256.slice(0, 16)}\n${res.scan.findings.map((f) => `  - [${f.ruleId}] ${f.title}: ${f.detail}`).join('\n')}`
+            );
+          }
+          break;
+        }
+        case 'shield': {
+          const targetUrl = cmdArgs[0];
+          if (!targetUrl) throw new Error('Usage: shield <url>');
+          const report = evaluateUrlSafety(targetUrl, antivirusService.getConfig());
+          emitOut(
+            [
+              `Web Shield Verdict: ${report.verdict.toUpperCase()} (${report.host || report.scheme})`,
+              ...(report.reasons.length ? report.reasons.map((r) => `  - ${r}`) : ['  - No threats or spoofing indicators detected.']),
+              ...(report.upgradeHttpsUrl ? [`  HTTPS Upgrade Available: ${report.upgradeHttpsUrl}`] : []),
+            ].join('\n')
+          );
+          break;
+        }
+        case 'workspace': {
+          if (!cmdArgs[0]) {
+            const curWs = windowManager?.activeWorkspace ?? 1;
+            const winList = windowManager?.windows || [];
+            const summary = [1, 2, 3, 4].map((ws) => {
+              const items = winList.filter((w) => clampWorkspaceIndex(w.workspace) === ws);
+              return `  W${ws}${ws === curWs ? '*' : ' '}: ${items.length ? items.map((w) => w.title).join(', ') : '(empty)'}`;
+            });
+            emitOut(`Active Workspace: W${curWs}\n${summary.join('\n')}`);
+          } else {
+            const nextWs = clampWorkspaceIndex(Number(cmdArgs[0]));
+            if (windowManager?.switchWorkspace) {
+              windowManager.switchWorkspace(nextWs);
+              emitOut(`Switched to Workspace ${nextWs}`);
+            } else {
+              throw new Error('Workspace switcher bridge unavailable.');
+            }
+          }
+          break;
+        }
+        case 'tiling': {
+          const arg = (cmdArgs[0] || '').toLowerCase();
+          const next = arg === 'on' ? true : arg === 'off' ? false : !settings.autoTilingEnabled;
+          await updateSettings({ autoTilingEnabled: next });
+          emitOut(`Auto-Tiling WM: ${next ? 'enabled (master-stack)' : 'disabled (floating)'}`);
+          break;
+        }
         default:
           push(`Command not found: ${cmd}. Type "help" for available commands.`, 'err');
       }
@@ -902,7 +975,11 @@ export const TerminalApp: React.FC<AppRuntimeProps> = ({
             style={splitOpen && !isMobile ? { width: `${splitRatio}%` } : { flex: 1 }}
             onClick={() => inputRef.current?.focus({ preventScroll: true })}
           >
-            <div ref={outputRef} className="min-h-0 flex-1 overflow-y-auto p-3 font-mono-tabular leading-relaxed select-text">
+            <div
+              ref={outputRef}
+              style={{ fontSize: 'var(--nos-terminal-font, 12px)' }}
+              className="min-h-0 flex-1 overflow-y-auto p-3 font-mono-tabular leading-relaxed select-text"
+            >
               {lines.map((l) => (
                 <pre
                   key={l.id}

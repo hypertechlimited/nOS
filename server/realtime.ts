@@ -21,6 +21,8 @@ interface ClientSocketMeta {
   joinedChannels: Set<string>;
   chatBucket: { count: number; resetAt: number };
   remoteInputBucket: { count: number; resetAt: number };
+  remoteSnapshotBucket: { count: number; resetAt: number };
+  rtcSignalBucket: { count: number; resetAt: number };
 }
 
 export type RemoteControlMode = 'view' | 'control';
@@ -66,7 +68,8 @@ const clientsBySocketId = new Map<string, ClientSocketMeta>();
 const remoteSessionsByCode = new Map<string, RemoteSessionRecord>();
 
 export function isValidWsOrigin(originHeader: string | undefined, hostHeader: string | undefined): boolean {
-  if (!originHeader || !hostHeader) return true; // Non-browser / same-origin CLI fallback
+  if (!originHeader) return true; // Non-browser CLI fallback
+  if (!hostHeader) return false;
   const expectedHost = hostHeader.split(',')[0].trim();
   if (!expectedHost) return false;
   try {
@@ -343,6 +346,8 @@ export function attachRealtimeHub(server: http.Server): void {
       joinedChannels: new Set(),
       chatBucket: { count: 0, resetAt: 0 },
       remoteInputBucket: { count: 0, resetAt: 0 },
+      remoteSnapshotBucket: { count: 0, resetAt: 0 },
+      rtcSignalBucket: { count: 0, resetAt: 0 },
     };
 
     clientsBySocketId.set(socketId, meta);
@@ -493,6 +498,7 @@ export function attachRealtimeHub(server: http.Server): void {
         case 'rtc:ice':
         case 'rtc:reject':
         case 'rtc:hangup': {
+          if (!checkRateBucket(meta.rtcSignalBucket, 40, 5000)) return;
           const targetUserId = String(msg.targetUserId || '');
           if (!targetUserId || targetUserId === meta.user.id) return;
           sendToUser(targetUserId, {
@@ -673,6 +679,7 @@ export function attachRealtimeHub(server: http.Server): void {
         }
 
         case 'remote:snapshot': {
+          if (!checkRateBucket(meta.remoteSnapshotBucket, 15, 1000)) return;
           const code = normalizeRemoteCode(msg.code);
           if (!code) return;
           const sessionRec = remoteSessionsByCode.get(code);

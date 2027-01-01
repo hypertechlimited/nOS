@@ -74,6 +74,18 @@ export const AgentConsentOverlay: React.FC = () => {
               <code className="font-mono-tabular text-[11px]">{req.toolName}</code>
             </div>
           )}
+          {req.targetPath && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[var(--nos-muted)]">Target Path</span>
+              <code className="font-mono-tabular truncate text-[11px]">{req.targetPath}</code>
+            </div>
+          )}
+          <div className="flex items-center justify-between">
+            <span className="text-[var(--nos-muted)]">Path Locks</span>
+            <span className="font-mono-tabular text-[11px] text-[var(--nos-text)]">
+              {broker.policy.vfsPathLocks.length} allowed {broker.policy.redactSecrets ? '· Redaction ON' : ''}
+            </span>
+          </div>
           <div className="flex items-center justify-between">
             <span className="text-[var(--nos-muted)]">Duration</span>
             <span className="font-mono-tabular">{Math.round(req.ttlSeconds / 60)} min max</span>
@@ -98,7 +110,7 @@ export const AgentConsentOverlay: React.FC = () => {
           <button
             type="button"
             onClick={() => agentBroker.approveRequest()}
-            className="rounded-xl bg-[var(--nos-primary)] px-3.5 py-1.5 text-xs font-semibold text-[#06101f] transition-opacity hover:opacity-90"
+            className="rounded-xl bg-[var(--nos-primary)] px-3.5 py-1.5 text-xs font-semibold text-[var(--nos-primary-fg)] transition-opacity hover:opacity-90"
           >
             Allow ({req.scope})
           </button>

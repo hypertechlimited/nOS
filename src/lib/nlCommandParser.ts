@@ -17,6 +17,8 @@ export const MCP_TOOL_SAFETY: Record<string, McpToolSafety> = {
   'calendar.add_event': 'write',
   'timer.start': 'write',
   'alarm.add': 'write',
+  'security.scan': 'read',
+  'security.check_url': 'read',
 };
 
 /**
@@ -364,6 +366,39 @@ export function parseNlCommand(rawInput: string, context: NlParseContext = {}): 
       args: { text },
       safety: 'write',
       mutating: true,
+    };
+  }
+
+  // 9. Hybrid Antivirus & Web Shield
+  if (/^(?:av\s+scan|scan(?:\s+files|\s+system|\s+quick|\s+deep)?|antivirus(?:\s+scan)?(?:\s+quick|\s+deep)?)$/i.test(lower)) {
+    const mode = /\bdeep\b/i.test(lower) ? 'deep' : 'quick';
+    return {
+      id: `nl-security-scan-${mode}`,
+      kind: 'tool',
+      title: mode === 'deep' ? 'Run Deep Antivirus Scan' : 'Run Quick Antivirus Scan',
+      summary:
+        mode === 'deep'
+          ? 'Inspect all files inside home:/ for signatures & heuristics'
+          : 'Inspect Desktop, Documents, Downloads & Notes',
+      toolName: 'security.scan',
+      args: { mode },
+      safety: 'read',
+      mutating: false,
+    };
+  }
+
+  const shieldMatch = input.match(/^(?:shield|check\s+url|scan\s+url|url\s+safety)\s+(\S+)$/i);
+  if (shieldMatch) {
+    const url = shieldMatch[1].trim();
+    return {
+      id: 'nl-security-check-url',
+      kind: 'tool',
+      title: `Web Shield Inspect: ${url}`,
+      summary: 'Evaluate phishing, Punycode, scheme & blocklist rules',
+      toolName: 'security.check_url',
+      args: { url },
+      safety: 'read',
+      mutating: false,
     };
   }
 

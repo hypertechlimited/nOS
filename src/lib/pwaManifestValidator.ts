@@ -6,6 +6,7 @@ export interface PwaManifestInput {
   start_url?: string;
   scope?: string;
   display?: string;
+  display_override?: string[];
   theme_color?: string;
   background_color?: string;
   orientation?: string;
@@ -33,11 +34,13 @@ export interface PwaValidationResult {
     start_url: string;
     scope: string;
     display: 'standalone' | 'fullscreen' | 'minimal-ui' | 'browser';
+    display_override: string[];
     theme_color: string;
     background_color: string;
     categories: string[];
     icons: Array<{ src: string; sizes: string; type: string; purpose: string }>;
     shortcuts: Array<{ name: string; url: string }>;
+    file_handlers: Array<{ action: string; accept: Record<string, string[]> }>;
   };
 }
 
@@ -91,6 +94,9 @@ export function validatePwaManifest(input: PwaManifestInput | string): PwaValida
   const scope = typeof parsed.scope === 'string' && parsed.scope.trim() ? parsed.scope.trim() : './';
   const rawDisplay = typeof parsed.display === 'string' ? parsed.display.trim().toLowerCase() : 'standalone';
   const display = (VALID_DISPLAY_MODES.has(rawDisplay) ? rawDisplay : 'standalone') as PwaValidationResult['normalized']['display'];
+  const displayOverride = Array.isArray(parsed.display_override)
+    ? parsed.display_override.filter((d): d is string => typeof d === 'string' && d.trim().length > 0)
+    : [];
   const themeColor = typeof parsed.theme_color === 'string' && HEX_COLOR_RE.test(parsed.theme_color.trim())
     ? parsed.theme_color.trim()
     : '#3b82f6';
@@ -150,6 +156,21 @@ export function validatePwaManifest(input: PwaManifestInput | string): PwaValida
         .map((s) => ({ name: s.name!.trim(), url: sanitizeStartUrl(s.url) }))
     : [];
 
+  const fileHandlers = Array.isArray(parsed.file_handlers)
+    ? parsed.file_handlers
+        .filter((fh) => fh && typeof fh.action === 'string' && fh.accept && typeof fh.accept === 'object')
+        .map((fh) => {
+          const safeAccept: Record<string, string[]> = {};
+          for (const [mime, exts] of Object.entries(fh.accept!)) {
+            if (Array.isArray(exts)) {
+              safeAccept[mime] = exts.filter((e): e is string => typeof e === 'string' && /^\.[a-z0-9]{1,12}$/i.test(e));
+            }
+          }
+          return { action: sanitizeStartUrl(fh.action), accept: safeAccept };
+        })
+        .filter((fh) => Object.keys(fh.accept).length > 0)
+    : [];
+
   const categories = Array.isArray(parsed.categories)
     ? parsed.categories.filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
     : ['utilities'];
@@ -170,16 +191,21 @@ export function validatePwaManifest(input: PwaManifestInput | string): PwaValida
       start_url: startUrl,
       scope,
       display,
+      display_override: displayOverride,
       theme_color: themeColor,
       background_color: backgroundColor,
       categories,
       icons,
       shortcuts,
+      file_handlers: fileHandlers,
     },
   };
 }
 
-export function buildGeneratedServiceWorker(cacheName: string, assets: string[] = ['./', './index.html', './manifest.webmanifest', './nos-sdk.js']): string {
+export function buildGeneratedServiceWorker(
+  cacheName: string,
+  assets: string[] = ['./', './index.html', './manifest.webmanifest', './nos-sdk.js']
+): string {
   const safeCache = cacheName.replace(/[^a-zA-Z0-9._-]/g, '-');
   const assetList = JSON.stringify(assets, null, 2);
   return `const CACHE_NAME = '${safeCache}-v1';
@@ -228,6 +254,34 @@ self.addEventListener('fetch', (event) => {
 `;
 }
 
+export interface NosPkgV2FileEntry {
+  path: string;
+  mime: string;
+  size: number;
+  contentBase64: string;
+}
+
+export interface NosPkgEnvelope {
+  format: 'nospkg/v1' | 'nospkg/v2';
+  id: string;
+  name: string;
+  shortName: string;
+  description: string;
+  version: string;
+  accent: string;
+  mode: 'html' | 'url' | 'bundle';
+  html?: string;
+  url?: string;
+  entryPoint?: string;
+  files?: NosPkgV2FileEntry[];
+  integrityHash?: string;
+  windowOverlay?: boolean;
+  compatShim?: boolean;
+  capabilities: string[];
+  manifest: PwaValidationResult['normalized'];
+  exportedAt: number;
+}
+
 export function buildNosPkgEnvelope(params: {
   id: string;
   name: string;
@@ -235,26 +289,17 @@ export function buildNosPkgEnvelope(params: {
   description?: string;
   version?: string;
   accent?: string;
-  mode: 'html' | 'url';
+  mode: 'html' | 'url' | 'bundle';
   html?: string;
   url?: string;
+  entryPoint?: string;
+  files?: NosPkgV2FileEntry[];
+  integrityHash?: string;
+  windowOverlay?: boolean;
+  compatShim?: boolean;
   capabilities: string[];
   manifestJson?: string;
-}): {
-  format: 'nospkg/v1';
-  id: string;
-  name: string;
-  shortName: string;
-  description: string;
-  version: string;
-  accent: string;
-  mode: 'html' | 'url';
-  html?: string;
-  url?: string;
-  capabilities: string[];
-  manifest: PwaValidationResult['normalized'];
-  exportedAt: number;
-} {
+}): NosPkgEnvelope {
   const validation = validatePwaManifest(
     params.manifestJson || {
       id: `nos://app/${params.id}`,
@@ -267,8 +312,9 @@ export function buildNosPkgEnvelope(params: {
       background_color: '#141a26',
     }
   );
+  const isV2 = params.mode === 'bundle' || (params.files && params.files.length > 0) || Boolean(params.integrityHash);
   return {
-    format: 'nospkg/v1',
+    format: isV2 ? 'nospkg/v2' : 'nospkg/v1',
     id: slugifyAppId(params.id || params.name),
     name: params.name.trim() || validation.normalized.name,
     shortName: (params.shortName || params.name).trim().slice(0, 16) || 'App',
@@ -278,6 +324,11 @@ export function buildNosPkgEnvelope(params: {
     mode: params.mode,
     html: params.mode === 'html' ? params.html || '' : undefined,
     url: params.mode === 'url' ? sanitizeStartUrl(params.url) : undefined,
+    entryPoint: params.mode === 'bundle' ? params.entryPoint || 'index.html' : undefined,
+    files: params.mode === 'bundle' ? params.files || [] : undefined,
+    integrityHash: params.integrityHash,
+    windowOverlay: params.windowOverlay,
+    compatShim: params.compatShim,
     capabilities: Array.from(new Set(params.capabilities)),
     manifest: validation.normalized,
     exportedAt: Date.now(),

@@ -13,23 +13,20 @@ import {
 } from 'lucide-react';
 import { adToBs, formatBsDate } from '../lib/bsDate';
 import { stepSpring, type SpringPresetId } from '../lib/physics';
+import {
+  TIMEZONE_GROUPS,
+  filterTimezones,
+  formatRelativeTimezoneDiff,
+  formatZoneCity,
+  getAllTimezones,
+  getTimezoneOffsetInfo,
+  type TimezoneGroupId,
+} from '../lib/timezones';
 import { formatDurationClock, timerService } from '../services/timerService';
-import { OsSwitch } from '../components/ui/ExpressiveControls';
+import { OsSlider, OsSwitch } from '../components/ui/ExpressiveControls';
 import { DEFAULT_LOCALE, type AppRuntimeProps } from '../types/os';
 
 type ClockTab = 'world' | 'alarms' | 'timer' | 'stopwatch';
-
-const WORLD_TIMEZONES = [
-  { id: 'Asia/Kathmandu', city: 'Kathmandu', tag: 'NPT · +5:45' },
-  { id: 'UTC', city: 'UTC', tag: 'Universal' },
-  { id: 'America/New_York', city: 'New York', tag: 'EST/EDT' },
-  { id: 'America/Los_Angeles', city: 'Los Angeles', tag: 'PST/PDT' },
-  { id: 'Europe/London', city: 'London', tag: 'GMT/BST' },
-  { id: 'Europe/Berlin', city: 'Berlin', tag: 'CET/CEST' },
-  { id: 'Asia/Dubai', city: 'Dubai', tag: 'GST · +4:00' },
-  { id: 'Asia/Singapore', city: 'Singapore', tag: 'SGT · +8:00' },
-  { id: 'Asia/Tokyo', city: 'Tokyo', tag: 'JST · +9:00' },
-];
 
 function formatMs(ms: number): string {
   const totalTenths = Math.floor(Math.max(0, ms) / 100);
@@ -59,6 +56,9 @@ export const ClockApp: React.FC<AppRuntimeProps> = ({
   const [alarmTime, setAlarmTime] = useState('07:30');
   const [alarmLabel, setAlarmLabel] = useState('');
   const [customMinutes, setCustomMinutes] = useState('10');
+  const [regionGroup, setRegionGroup] = useState<TimezoneGroupId>('all');
+  const [regionQuery, setRegionQuery] = useState('');
+  const [plannerOffsetHours, setPlannerOffsetHours] = useState(0);
 
   const springRef = useRef({ value: new Date().getSeconds() * 6, velocity: 0 });
   const secTurnOffsetRef = useRef(0);
@@ -171,6 +171,15 @@ export const ClockApp: React.FC<AppRuntimeProps> = ({
   }, [now, tzOpt, locale.hour12]);
 
   const bsToday = useMemo(() => adToBs(now, tzOpt), [now, tzOpt]);
+  const allTimezones = useMemo(() => getAllTimezones(now), [now.getMinutes()]);
+  const filteredTimezones = useMemo(
+    () => filterTimezones(allTimezones, regionGroup, regionQuery),
+    [allTimezones, regionGroup, regionQuery]
+  );
+  const plannerDate = useMemo(
+    () => new Date(now.getTime() + plannerOffsetHours * 3_600_000),
+    [now, plannerOffsetHours]
+  );
 
   const toggleWorldClock = (tz: string) => {
     const exists = locale.worldClocks.includes(tz);
@@ -189,7 +198,7 @@ export const ClockApp: React.FC<AppRuntimeProps> = ({
   return (
     <div className="flex h-full w-full flex-col overflow-hidden text-xs md:flex-row">
       {/* Left Horological Dial Column */}
-      <aside className="flex shrink-0 flex-col items-center justify-between border-b border-[var(--nos-border)] bg-black/20 p-4 md:w-60 md:border-b-0 md:border-r">
+      <aside className="flex shrink-0 flex-col items-center justify-between border-b border-[var(--nos-border)] bg-[var(--nos-fill)] p-4 md:w-60 md:border-b-0 md:border-r">
         <div className="flex flex-col items-center text-center">
           <div className="relative h-44 w-44 transition-transform duration-[var(--nos-spring-ms)] ease-[var(--nos-ease)] hover:scale-[1.03]">
             <svg viewBox="0 0 220 220" className="h-full w-full drop-shadow-lg">
@@ -298,7 +307,7 @@ export const ClockApp: React.FC<AppRuntimeProps> = ({
 
       {/* Right Multi-Mode Pane */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="flex shrink-0 items-center gap-1 border-b border-[var(--nos-border)] bg-black/10 px-3 py-2 overflow-x-auto">
+        <div className="flex shrink-0 items-center gap-1.5 border-b border-[var(--nos-border)] bg-[var(--nos-input-bg)] px-3 py-2 overflow-x-auto">
           {(
             [
               ['world', 'World Clocks', Globe],
@@ -327,25 +336,51 @@ export const ClockApp: React.FC<AppRuntimeProps> = ({
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">
           {tab === 'world' && (
             <div className="space-y-4">
+              {/* Timezone Meeting Offset Slider */}
+              <div className="rounded-2xl border border-[var(--nos-border)] bg-[var(--nos-fill)] p-3.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-[var(--nos-text)]">
+                    Global Meeting Time Offset ({plannerOffsetHours === 0 ? 'Live Now' : `${plannerOffsetHours > 0 ? '+' : ''}${plannerOffsetHours}h`})
+                  </span>
+                  {plannerOffsetHours !== 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setPlannerOffsetHours(0)}
+                      className="text-[10.5px] font-medium text-[var(--nos-primary)] hover:underline"
+                    >
+                      Reset to Now
+                    </button>
+                  )}
+                </div>
+                <OsSlider
+                  min={-12}
+                  max={12}
+                  step={0.5}
+                  value={plannerOffsetHours}
+                  onChange={setPlannerOffsetHours}
+                  ariaLabel="Compare world clock hours"
+                />
+              </div>
+
               <div className="grid gap-2.5 sm:grid-cols-2">
                 {locale.worldClocks.length === 0 ? (
                   <p className="col-span-full py-6 text-center text-[var(--nos-muted)]">
-                    No world clocks selected yet. Toggle any city below to pin it.
+                    No world clocks selected yet. Search any region below to pin it.
                   </p>
                 ) : (
                   locale.worldClocks.map((tz) => {
-                    const meta = WORLD_TIMEZONES.find((z) => z.id === tz);
+                    const offsetInfo = getTimezoneOffsetInfo(tz, plannerDate);
                     let timeStr = '--:--';
                     let dateStr = '';
                     try {
-                      timeStr = now.toLocaleTimeString([], {
+                      timeStr = plannerDate.toLocaleTimeString([], {
                         timeZone: tz,
                         hour: '2-digit',
                         minute: '2-digit',
-                        second: locale.showSeconds ? '2-digit' : undefined,
+                        second: plannerOffsetHours === 0 && locale.showSeconds ? '2-digit' : undefined,
                         hour12: locale.hour12,
                       });
-                      dateStr = now.toLocaleDateString([], {
+                      dateStr = plannerDate.toLocaleDateString([], {
                         timeZone: tz,
                         weekday: 'short',
                         month: 'short',
@@ -354,18 +389,18 @@ export const ClockApp: React.FC<AppRuntimeProps> = ({
                     } catch {
                       // ignore invalid tz
                     }
-                    const bsZone = adToBs(now, tz);
+                    const bsZone = adToBs(plannerDate, tz);
                     return (
                       <div
                         key={tz}
-                        className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--nos-border)] bg-white/[0.03] px-3.5 py-3"
+                        className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--nos-border)] bg-[var(--nos-fill)] px-3.5 py-3"
                       >
                         <div className="min-w-0">
                           <div className="truncate text-xs font-semibold text-[var(--nos-text)]">
-                            {meta?.city || tz}
+                            {formatZoneCity(tz)}
                           </div>
                           <div className="mt-0.5 truncate text-[10px] text-[var(--nos-muted)]">
-                            {dateStr}
+                            {dateStr} · {offsetInfo.offsetLabel} · {formatRelativeTimezoneDiff(tz, locale.region, plannerDate)}
                             {bsZone ? ` · ${formatBsDate(bsZone, true)}` : ''}
                           </div>
                         </div>
@@ -378,21 +413,47 @@ export const ClockApp: React.FC<AppRuntimeProps> = ({
                 )}
               </div>
 
-              <div className="border-t border-[var(--nos-border)] pt-3">
-                <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-[var(--nos-muted)]">
-                  Manage Pinned Cities
+              <div className="border-t border-[var(--nos-border)] pt-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--nos-muted)]">
+                    All Global Regions ({filteredTimezones.length} / {allTimezones.length})
+                  </span>
                 </div>
-                <div className={`grid gap-1.5 ${isMobile ? 'grid-cols-1' : 'grid-cols-2'}`}>
-                  {WORLD_TIMEZONES.map((z) => {
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <select
+                    value={regionGroup}
+                    onChange={(e) => setRegionGroup(e.target.value as TimezoneGroupId)}
+                    aria-label="Filter continent region"
+                    className="nos-input py-1.5 text-xs"
+                  >
+                    {TIMEZONE_GROUPS.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.label}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={regionQuery}
+                    onChange={(e) => setRegionQuery(e.target.value)}
+                    placeholder="Search any city, region, or UTC offset…"
+                    aria-label="Search all world timezones"
+                    className="nos-input py-1.5 text-xs"
+                  />
+                </div>
+                <div className={`grid max-h-64 gap-1.5 overflow-y-auto overscroll-contain pr-1 ${isMobile ? 'grid-cols-1' : 'grid-cols-2'}`}>
+                  {filteredTimezones.slice(0, 90).map((z) => {
                     const pinned = locale.worldClocks.includes(z.id);
                     return (
                       <div
                         key={z.id}
-                        className="flex items-center justify-between gap-2 rounded-xl border border-[var(--nos-border)] bg-black/15 px-3 py-2"
+                        className="flex items-center justify-between gap-2 rounded-xl border border-[var(--nos-border)] bg-[var(--nos-input-bg)] px-3 py-2"
                       >
                         <div className="min-w-0">
-                          <div className="truncate font-medium">{z.city}</div>
-                          <div className="font-mono-tabular truncate text-[10px] text-[var(--nos-muted)]">{z.tag}</div>
+                          <div className="truncate font-medium text-[var(--nos-text)]">{z.city}</div>
+                          <div className="font-mono-tabular truncate text-[10px] text-[var(--nos-muted)]">
+                            {z.regionPath} · {z.offsetLabel}
+                          </div>
                         </div>
                         <OsSwitch
                           size="sm"
@@ -620,16 +681,21 @@ export const ClockApp: React.FC<AppRuntimeProps> = ({
               </div>
 
               {timerState.stopwatchLaps.length > 0 && (
-                <div className="w-full max-h-44 space-y-1 overflow-y-auto rounded-2xl border border-[var(--nos-border)] bg-white/[0.02] p-3">
-                  {timerState.stopwatchLaps.map((lap, idx) => (
-                    <div
-                      key={idx}
-                      className="font-mono-tabular flex items-center justify-between border-b border-[var(--nos-border)]/50 py-1.5 text-xs last:border-b-0"
-                    >
-                      <span className="text-[var(--nos-muted)]">Lap {timerState.stopwatchLaps.length - idx}</span>
-                      <span>{formatMs(lap)}</span>
-                    </div>
-                  ))}
+                <div className="w-full max-h-44 space-y-1 overflow-y-auto rounded-2xl border border-[var(--nos-border)] bg-[var(--nos-fill)] p-3">
+                  {timerState.stopwatchLaps.map((lap, idx) => {
+                    const prevLap = timerState.stopwatchLaps[idx + 1] ?? 0;
+                    const splitDelta = Math.max(0, lap - prevLap);
+                    return (
+                      <div
+                        key={idx}
+                        className="font-mono-tabular flex items-center justify-between gap-2 border-b border-[var(--nos-border)]/50 py-1.5 text-xs last:border-b-0"
+                      >
+                        <span className="text-[var(--nos-muted)]">Lap {timerState.stopwatchLaps.length - idx}</span>
+                        <span className="text-[11px] text-[var(--nos-primary)]">+{formatMs(splitDelta)}</span>
+                        <span className="font-semibold">{formatMs(lap)}</span>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>

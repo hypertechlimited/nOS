@@ -1,3 +1,5 @@
+import { privacyMonitor } from '../services/privacyMonitor';
+
 export interface PairedDeviceSummary {
   id: string;
   name: string;
@@ -100,18 +102,28 @@ export function getNativeCapabilities(): NativeCapabilitiesMatrix {
 }
 
 export async function requestBluetoothDevice(): Promise<PairedDeviceSummary> {
+  if (privacyMonitor.isBlocked('bluetooth')) {
+    privacyMonitor.recordBlockedAttempt('bluetooth', 'Devices', 'Bluetooth pairing blocked by Security policy');
+    throw new Error('Bluetooth access is blocked in Security settings.');
+  }
   const nav = navigator as unknown as {
     bluetooth?: { requestDevice: (opts: { acceptAllDevices: boolean }) => Promise<{ id: string; name?: string }> };
   };
   if (!nav.bluetooth?.requestDevice) {
     throw new Error('Web Bluetooth is not supported in this browser. Try Chromium on desktop/Android over HTTPS.');
   }
-  const device = await nav.bluetooth.requestDevice({ acceptAllDevices: true });
-  return {
-    id: device.id || `bt-${Date.now()}`,
-    name: device.name || 'Unnamed Bluetooth Device',
-    kind: 'bluetooth',
-  };
+  const stop = privacyMonitor.startActivity('bluetooth', 'Devices', 'Scanning for Bluetooth devices');
+  try {
+    const device = await nav.bluetooth.requestDevice({ acceptAllDevices: true });
+    privacyMonitor.recordPulse('bluetooth', 'Devices', `Paired ${device.name || 'device'}`, 3200);
+    return {
+      id: device.id || `bt-${Date.now()}`,
+      name: device.name || 'Unnamed Bluetooth Device',
+      kind: 'bluetooth',
+    };
+  } finally {
+    stop();
+  }
 }
 
 export async function requestUsbDevice(): Promise<PairedDeviceSummary> {

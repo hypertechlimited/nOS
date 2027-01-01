@@ -163,6 +163,22 @@ export function validatePasswordStrength(password: string): string | null {
   return null;
 }
 
+const DUMMY_PASSWORD_HASH = '$2b$12$C6UzMDM.H6dfI/f/IKcEeO9k9t1H3q3z2qX8o8dH9hO9j0j1k2l3m';
+let setupInProgress = false;
+const pendingUsernames = new Set<string>();
+
+export function isSetupInProgress(): boolean {
+  return setupInProgress;
+}
+
+export function setSetupInProgress(active: boolean): void {
+  setupInProgress = active;
+}
+
+export function getDummyPasswordHash(): string {
+  return DUMMY_PASSWORD_HASH;
+}
+
 export async function createUserRecord(params: {
   username: string;
   password: string;
@@ -176,26 +192,40 @@ export async function createUserRecord(params: {
   const pwErr = validatePasswordStrength(params.password);
   if (pwErr) throw new Error(pwErr);
 
-  const users = loadUsers().slice();
-  if (users.some((u) => u.username === username)) {
-    throw new Error('That username is already registered.');
+  if (pendingUsernames.has(username)) {
+    throw new Error('That username is already being registered.');
   }
+  pendingUsernames.add(username);
+  try {
+    const users = loadUsers().slice();
+    if (users.some((u) => u.username === username)) {
+      throw new Error('That username is already registered.');
+    }
 
-  const passwordHash = await hashPassword(params.password);
-  const now = new Date().toISOString();
-  const user: StoredUser = {
-    id: crypto.randomUUID(),
-    username,
-    displayName: (params.displayName || username).trim().slice(0, 48) || username,
-    role: params.role,
-    passwordHash,
-    createdAt: now,
-    lastLoginAt: null,
-  };
+    const passwordHash = await hashPassword(params.password);
+    // Re-check after async hash to prevent concurrent duplicate registration
+    const latestUsers = loadUsers().slice();
+    if (latestUsers.some((u) => u.username === username)) {
+      throw new Error('That username is already registered.');
+    }
 
-  users.push(user);
-  saveUsers(users);
-  return toPublicUser(user);
+    const now = new Date().toISOString();
+    const user: StoredUser = {
+      id: crypto.randomUUID(),
+      username,
+      displayName: (params.displayName || username).trim().slice(0, 48) || username,
+      role: params.role,
+      passwordHash,
+      createdAt: now,
+      lastLoginAt: null,
+    };
+
+    latestUsers.push(user);
+    saveUsers(latestUsers);
+    return toPublicUser(user);
+  } finally {
+    pendingUsernames.delete(username);
+  }
 }
 
 export function issueSession(req: Request, res: Response, userId: string, replaceTokenHash?: string): string {

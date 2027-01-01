@@ -1,32 +1,61 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  Bold,
   CheckSquare,
   ChevronDown,
   ChevronUp,
+  Code2,
+  Columns2,
   Copy,
-  Eye,
   File as FileIcon,
+  FileCode2,
   FilePlus2,
+  FileText,
   FolderOpen,
   Hash,
+  Heading1,
+  Heading2,
+  Italic,
+  Link2,
+  List,
   ListTree,
   Minus,
   Plus,
   Printer,
+  Quote,
   RotateCcw,
   Save,
   Search,
+  ShieldAlert,
   Sparkles,
   Square,
+  Table2,
   Upload,
   WrapText,
   X,
 } from 'lucide-react';
+import {
+  CodeEditorSurface,
+  type EditorCursorState,
+  type EditorMatchRange,
+} from '../components/editor/CodeEditorSurface';
 import { OsConfirmDialog, OsPromptDialog, type OsConfirmConfig, type OsPromptConfig } from '../components/OsDialog';
 import { adToBs, formatBsDate } from '../lib/bsDate';
+import {
+  checkLightweightProblems,
+  CODE_LANGUAGE_OPTIONS,
+  detectLanguageFromPath,
+  extractCodeOutline,
+  getLanguageLabel,
+  type CodeLanguageId,
+} from '../lib/codeHighlighter';
 import { validateEntryName, vfsReadText, vfsSearch, vfsWriteText } from '../lib/vfs';
+import { scanContentForThreats } from '../lib/securityScanner';
 import { clipboardService } from '../services/clipboardService';
 import type { AppRuntimeProps, VfsEntry } from '../types/os';
+
+type EditorMode = 'normal' | 'code' | 'split';
 
 interface TabDoc {
   id: string;
@@ -35,18 +64,13 @@ interface TabDoc {
   content: string;
   dirty: boolean;
   lastSavedDraftAt?: number;
+  languageOverride?: CodeLanguageId;
 }
 
 interface StoredDraft {
   content: string;
   updatedAt: number;
   words: number;
-}
-
-interface OutlineHeading {
-  lineIndex: number;
-  level: 1 | 2 | 3;
-  text: string;
 }
 
 const MAX_DRAFT_CHARS = 120_000;
@@ -88,16 +112,11 @@ function clearDraft(userId: string, filePath: string): void {
   }
 }
 
-interface MatchRange {
-  start: number;
-  end: number;
-}
-
-function computeMatches(text: string, query: string, caseSensitive: boolean): MatchRange[] {
+function computeMatches(text: string, query: string, caseSensitive: boolean): EditorMatchRange[] {
   if (!query) return [];
   const haystack = caseSensitive ? text : text.toLowerCase();
   const needle = caseSensitive ? query : query.toLowerCase();
-  const ranges: MatchRange[] = [];
+  const ranges: EditorMatchRange[] = [];
   let idx = 0;
   const maxMatches = 1500;
   while (idx <= haystack.length - needle.length && ranges.length < maxMatches) {
@@ -107,28 +126,6 @@ function computeMatches(text: string, query: string, caseSensitive: boolean): Ma
     idx = found + Math.max(1, needle.length);
   }
   return ranges;
-}
-
-function extractOutlineHeadings(content: string): OutlineHeading[] {
-  const lines = content.split('\n');
-  const out: OutlineHeading[] = [];
-  let inFence = false;
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
-    if (line.trim().startsWith('```')) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence) continue;
-    if (line.startsWith('### ')) {
-      out.push({ lineIndex: i, level: 3, text: line.slice(4).trim() });
-    } else if (line.startsWith('## ')) {
-      out.push({ lineIndex: i, level: 2, text: line.slice(3).trim() });
-    } else if (line.startsWith('# ')) {
-      out.push({ lineIndex: i, level: 1, text: line.slice(2).trim() });
-    }
-  }
-  return out;
 }
 
 function parseTableRow(line: string): string[] {
@@ -159,7 +156,7 @@ function renderMarkdownBlocks(
         return (
           <code
             key={`${keyPrefix}-${i}`}
-            className="rounded bg-white/10 px-1 py-0.5 font-mono-tabular text-[11px] text-[var(--nos-primary)]"
+            className="rounded bg-[var(--nos-fill-hover)] px-1 py-0.5 font-mono-tabular text-[11px] text-[var(--nos-primary)]"
           >
             {tok.slice(1, -1)}
           </code>
@@ -206,7 +203,7 @@ function renderMarkdownBlocks(
         blocks.push(
           <pre
             key={`code-${idx}`}
-            className="my-2 overflow-x-auto rounded-xl border border-[var(--nos-border)] bg-black/25 p-3 font-mono-tabular text-[11px] leading-relaxed text-[var(--nos-text)]"
+            className="my-2 overflow-x-auto rounded-xl border border-[var(--nos-border)] bg-[var(--nos-code-bg)] p-3 font-mono-tabular text-[11px] leading-relaxed text-[var(--nos-text)]"
           >
             {codeLines.join('\n')}
           </pre>
@@ -221,7 +218,6 @@ function renderMarkdownBlocks(
       continue;
     }
 
-    // Markdown table block detection: header row + separator row |---|
     if (
       line.trim().startsWith('|') &&
       idx + 1 < lines.length &&
@@ -238,7 +234,7 @@ function renderMarkdownBlocks(
       blocks.push(
         <div key={`tbl-${idx}`} className="my-2 overflow-x-auto rounded-xl border border-[var(--nos-border)]">
           <table className="w-full border-collapse text-left text-[11px]">
-            <thead className="bg-white/[0.05]">
+            <thead className="bg-[var(--nos-fill)]">
               <tr>
                 {headers.map((h, ci) => (
                   <th key={ci} className="border-b border-[var(--nos-border)] px-2.5 py-1.5 font-semibold">
@@ -295,7 +291,7 @@ function renderMarkdownBlocks(
           key={idx}
           type="button"
           onClick={() => onToggleCheckbox?.(idx)}
-          className="flex w-full items-center gap-2 rounded-lg py-0.5 pl-2 text-left text-xs leading-relaxed text-[var(--nos-text)] hover:bg-white/6"
+          className="flex w-full items-center gap-2 rounded-lg py-0.5 pl-2 text-left text-xs leading-relaxed text-[var(--nos-text)] hover:bg-[var(--nos-fill-hover)]"
         >
           {checked ? (
             <CheckSquare className="h-3.5 w-3.5 shrink-0 text-[var(--nos-primary)]" />
@@ -327,7 +323,7 @@ function renderMarkdownBlocks(
     blocks.push(
       <pre
         key="code-tail"
-        className="my-2 overflow-x-auto rounded-xl border border-[var(--nos-border)] bg-black/25 p-3 font-mono-tabular text-[11px] text-[var(--nos-text)]"
+        className="my-2 overflow-x-auto rounded-xl border border-[var(--nos-border)] bg-[var(--nos-code-bg)] p-3 font-mono-tabular text-[11px] text-[var(--nos-text)]"
       >
         {codeLines.join('\n')}
       </pre>
@@ -336,10 +332,29 @@ function renderMarkdownBlocks(
   return blocks;
 }
 
+const CODE_MODE_LANGS = new Set<CodeLanguageId>([
+  'typescript',
+  'javascript',
+  'html',
+  'css',
+  'json',
+  'python',
+  'bash',
+  'rust',
+  'wgsl',
+  'sql',
+]);
+
+function isDevStudioFile(lang: CodeLanguageId): boolean {
+  return lang === 'html' || lang === 'css' || lang === 'javascript' || lang === 'typescript' || lang === 'json';
+}
+
 export const TextpadApp: React.FC<AppRuntimeProps> = ({
   isFocused,
   args,
   user,
+  settings,
+  openApp,
   notify,
   playSound,
   recordRecent,
@@ -347,6 +362,7 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
 }) => {
   const initialPath = args?.path || 'home:/Documents/Scratchpad.md';
   const initialName = initialPath.split('/').pop() || 'Scratchpad.md';
+  const initialLang = detectLanguageFromPath(initialPath);
 
   const [tabs, setTabs] = useState<TabDoc[]>([
     {
@@ -358,6 +374,10 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
     },
   ]);
   const [activeId, setActiveId] = useState('initial');
+  const [editorMode, setEditorMode] = useState<EditorMode>(() =>
+    CODE_MODE_LANGS.has(initialLang) ? 'code' : 'normal'
+  );
+  const [tabSize, setTabSize] = useState<2 | 4>(2);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [replaceQuery, setReplaceQuery] = useState('');
@@ -367,10 +387,20 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
   const [dropActive, setDropActive] = useState(false);
   const [wordWrap, setWordWrap] = useState(true);
   const [lineNumbers, setLineNumbers] = useState(true);
-  const [previewOpen, setPreviewOpen] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
-  const [fontSize, setFontSize] = useState(13);
+  const [problemsOpen, setProblemsOpen] = useState(false);
+  const [cursorState, setCursorState] = useState<EditorCursorState>({ line: 1, col: 1, selChars: 0 });
+  const [jumpRequest, setJumpRequest] = useState<{ line: number; nonce: number } | null>(null);
+  const [fontSize, setFontSize] = useState(() => settings?.appFontSizes?.editor ?? 13);
+
+  useEffect(() => {
+    const target = settings?.appFontSizes?.editor;
+    if (typeof target === 'number' && Number.isFinite(target)) {
+      setFontSize(target);
+    }
+  }, [settings?.appFontSizes?.editor]);
+
   const [openModal, setOpenModal] = useState(false);
   const [pickerQuery, setPickerQuery] = useState('');
   const [pickerFiles, setPickerFiles] = useState<VfsEntry[]>([]);
@@ -378,8 +408,6 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
   const [confirmConfig, setConfirmConfig] = useState<OsConfirmConfig | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const backdropRef = useRef<HTMLDivElement | null>(null);
-  const gutterRef = useRef<HTMLDivElement | null>(null);
   const findInputRef = useRef<HTMLInputElement | null>(null);
   const draftTimerRef = useRef<number | null>(null);
   const loadedKeyRef = useRef<string>('');
@@ -392,6 +420,18 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
   }, [onTitleChange, recordRecent]);
 
   const active = tabs.find((t) => t.id === activeId) || tabs[0];
+  const activeLang: CodeLanguageId = active.languageOverride ?? detectLanguageFromPath(active.path);
+  const isProse = editorMode === 'normal';
+  const showSplitPreview = editorMode === 'split';
+  const [dismissedThreatKey, setDismissedThreatKey] = useState<Record<string, string>>({});
+
+  const threatScan = useMemo(
+    () => scanContentForThreats(active.name, active.content),
+    [active.name, active.content]
+  );
+  const activeThreatSig = threatScan.findings.map((f) => f.ruleId).join(',');
+  const showThreatCaution =
+    !threatScan.clean && dismissedThreatKey[active.id] !== activeThreatSig;
 
   const openVfsPathInTab = useCallback(
     async (target: string, record = true) => {
@@ -403,6 +443,7 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
         diskContent = '';
       }
       const name = target.split('/').pop() || target;
+      const detected = detectLanguageFromPath(target);
       const existingDraft = readDraft(user.id, target);
 
       setTabs((prev) => {
@@ -432,6 +473,9 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
         return isBlankPlaceholder ? [newTab] : [...prev, newTab];
       });
 
+      if (CODE_MODE_LANGS.has(detected)) {
+        setEditorMode('code');
+      }
       onTitleChangeRef.current?.(`Textpad — ${name}`);
       if (existingDraft && existingDraft.content !== diskContent && existingDraft.content.length > 0) {
         setPendingDraft({ path: target, draft: existingDraft });
@@ -485,89 +529,25 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
     [findOpen, active.content, findQuery, caseSensitive]
   );
 
-  const outlineHeadings = useMemo(() => extractOutlineHeadings(active.content), [active.content]);
+  const outlineSymbols = useMemo(
+    () => extractCodeOutline(active.content, activeLang),
+    [active.content, activeLang]
+  );
+
+  const problems = useMemo(
+    () => checkLightweightProblems(active.content, activeLang),
+    [active.content, activeLang]
+  );
+
+  const problemLines = useMemo(() => {
+    const s = new Set<number>();
+    for (const p of problems) {
+      if (p.severity === 'error') s.add(p.line);
+    }
+    return s;
+  }, [problems]);
 
   const clampedMatchIdx = matches.length > 0 ? activeMatchIdx % matches.length : 0;
-
-  const highlightedContent = useMemo(() => {
-    if (!findOpen || !findQuery || matches.length === 0) {
-      return active.content + (active.content.endsWith('\n') ? ' ' : '');
-    }
-    const parts: React.ReactNode[] = [];
-    let cursor = 0;
-    for (let i = 0; i < matches.length; i += 1) {
-      const m = matches[i];
-      if (m.start > cursor) {
-        parts.push(active.content.slice(cursor, m.start));
-      }
-      parts.push(
-        <mark
-          key={`${m.start}-${m.end}`}
-          className={i === clampedMatchIdx ? 'nos-highlight-active' : 'nos-highlight-mark'}
-        >
-          {active.content.slice(m.start, m.end)}
-        </mark>
-      );
-      cursor = m.end;
-    }
-    if (cursor < active.content.length) {
-      parts.push(active.content.slice(cursor));
-    }
-    if (active.content.endsWith('\n')) parts.push(' ');
-    return parts;
-  }, [findOpen, findQuery, matches, clampedMatchIdx, active.content]);
-
-  const syncScroll = useCallback(() => {
-    const ta = textareaRef.current;
-    const bd = backdropRef.current;
-    if (ta && bd) {
-      bd.scrollTop = ta.scrollTop;
-      bd.scrollLeft = ta.scrollLeft;
-    }
-    if (ta && gutterRef.current) {
-      gutterRef.current.scrollTop = ta.scrollTop;
-    }
-  }, []);
-
-  const jumpToLine = useCallback(
-    (lineIdx: number) => {
-      const ta = textareaRef.current;
-      if (!ta) return;
-      const lines = active.content.split('\n');
-      let charOffset = 0;
-      for (let i = 0; i < lineIdx && i < lines.length; i += 1) {
-        charOffset += lines[i].length + 1;
-      }
-      const lineHeight = fontSize * 1.65;
-      ta.scrollTop = Math.max(0, lineIdx * lineHeight - ta.clientHeight * 0.25);
-      ta.focus({ preventScroll: true });
-      ta.setSelectionRange(charOffset, charOffset + (lines[lineIdx]?.length || 0));
-      syncScroll();
-    },
-    [active.content, fontSize, syncScroll]
-  );
-
-  const scrollToMatch = useCallback(
-    (index: number) => {
-      const ta = textareaRef.current;
-      const m = matches[index];
-      if (!ta || !m) return;
-      const beforeText = active.content.slice(0, m.start);
-      const lineIdx = beforeText.split('\n').length - 1;
-      const lineHeight = fontSize * 1.65;
-      const targetTop = Math.max(0, lineIdx * lineHeight - ta.clientHeight * 0.35);
-      ta.scrollTop = targetTop;
-      syncScroll();
-    },
-    [matches, active.content, fontSize, syncScroll]
-  );
-
-  const jumpMatch = (dir: 1 | -1) => {
-    if (matches.length === 0) return;
-    const nextIdx = (clampedMatchIdx + dir + matches.length) % matches.length;
-    setActiveMatchIdx(nextIdx);
-    scrollToMatch(nextIdx);
-  };
 
   const scheduleDraftSave = useCallback(
     (docId: string, docPath: string, nextContent: string) => {
@@ -598,6 +578,46 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
     [active.id, active.path, scheduleDraftSave]
   );
 
+  const setActiveLanguage = (lang: CodeLanguageId) => {
+    setTabs((prev) => prev.map((t) => (t.id === active.id ? { ...t, languageOverride: lang } : t)));
+    if (CODE_MODE_LANGS.has(lang) && editorMode === 'normal') {
+      setEditorMode('code');
+    }
+  };
+
+  const jumpToLine = useCallback((lineNumber: number) => {
+    setJumpRequest({ line: lineNumber, nonce: Date.now() + Math.random() });
+  }, []);
+
+  const jumpMatch = (dir: 1 | -1) => {
+    if (matches.length === 0) return;
+    const nextIdx = (clampedMatchIdx + dir + matches.length) % matches.length;
+    setActiveMatchIdx(nextIdx);
+    const m = matches[nextIdx];
+    const lineNum = active.content.slice(0, m.start).split('\n').length;
+    jumpToLine(lineNum);
+  };
+
+  // Prose / Markdown insertion helper
+  const insertSnippet = (before: string, after = '', fallback = '') => {
+    const ta = textareaRef.current;
+    if (!ta) {
+      updateContent(active.content + before + fallback + after);
+      return;
+    }
+    const start = ta.selectionStart ?? active.content.length;
+    const end = ta.selectionEnd ?? start;
+    const selected = active.content.slice(start, end) || fallback;
+    const next = active.content.slice(0, start) + before + selected + after + active.content.slice(end);
+    updateContent(next);
+    requestAnimationFrame(() => {
+      const nextStart = start + before.length;
+      const nextEnd = nextStart + selected.length;
+      ta.focus({ preventScroll: true });
+      ta.setSelectionRange(nextStart, nextEnd);
+    });
+  };
+
   const toggleMarkdownCheckbox = useCallback(
     (lineIndex: number) => {
       const lines = active.content.split('\n');
@@ -620,15 +640,7 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
     const now = new Date();
     const ad = now.toISOString().slice(0, 16).replace('T', ' ');
     const bs = formatBsDate(adToBs(now));
-    const stamp = `${ad} (${bs})`;
-    const ta = textareaRef.current;
-    if (ta) {
-      const s = ta.selectionStart ?? active.content.length;
-      const e = ta.selectionEnd ?? s;
-      updateContent(active.content.slice(0, s) + stamp + active.content.slice(e));
-    } else {
-      updateContent(active.content + stamp);
-    }
+    insertSnippet(`${ad} (${bs})`);
     setToolsOpen(false);
     notify('Inserted AD / BS timestamp.', 'success', 'textpad');
   };
@@ -636,7 +648,7 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
   const formatJsonContent = () => {
     try {
       const parsed = JSON.parse(active.content);
-      updateContent(JSON.stringify(parsed, null, 2));
+      updateContent(JSON.stringify(parsed, null, tabSize));
       notify('Formatted JSON.', 'success', 'textpad');
     } catch {
       notify('Document is not valid JSON.', 'warning', 'textpad');
@@ -663,6 +675,16 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
     updateContent(out.join('\n'));
     setToolsOpen(false);
     notify('Removed duplicate lines.', 'success', 'textpad');
+  };
+
+  const trimTrailingWhitespace = () => {
+    const next = active.content
+      .split('\n')
+      .map((l) => l.replace(/[ \t]+$/, ''))
+      .join('\n');
+    updateContent(next);
+    setToolsOpen(false);
+    notify('Trimmed trailing whitespace.', 'success', 'textpad');
   };
 
   const restoreDraft = () => {
@@ -706,7 +728,7 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
   const openSaveAsModal = () => {
     setPromptConfig({
       title: 'Save Document As',
-      description: 'Enter a target VFS path (for example home:/Desktop/notes.md or home:/Documents/todo.txt).',
+      description: 'Enter a target VFS path (for example home:/Desktop/notes.md or home:/Projects/app.ts).',
       label: 'Destination Path',
       initialValue: active.path,
       placeholder: 'home:/Documents/note.md',
@@ -726,7 +748,9 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
         const name = clean.split('/').pop() || clean;
         setTabs((prev) =>
           prev.map((t) =>
-            t.id === active.id ? { ...t, path: clean, name, dirty: false, lastSavedDraftAt: undefined } : t
+            t.id === active.id
+              ? { ...t, path: clean, name, dirty: false, lastSavedDraftAt: undefined, languageOverride: undefined }
+              : t
           )
         );
         onTitleChangeRef.current?.(`Textpad — ${name}`);
@@ -735,6 +759,28 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
       },
     });
   };
+
+  const openGoToLine = useCallback(() => {
+    const totalLines = active.content.split('\n').length;
+    setPromptConfig({
+      title: 'Go to Line',
+      description: `Enter a line number between 1 and ${totalLines}.`,
+      label: 'Line Number',
+      initialValue: String(cursorState.line),
+      placeholder: '1',
+      confirmLabel: 'Jump',
+      validate: (val) => {
+        const num = Number(val.trim());
+        if (!Number.isInteger(num) || num < 1 || num > totalLines) {
+          return `Enter a whole number between 1 and ${totalLines}.`;
+        }
+        return null;
+      },
+      onConfirm: (val) => {
+        jumpToLine(Number(val.trim()));
+      },
+    });
+  }, [active.content, cursorState.line, jumpToLine]);
 
   const replaceCurrent = () => {
     if (matches.length === 0) return;
@@ -756,12 +802,14 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
     notify(`Replaced ${matches.length} occurrence(s).`, 'success', 'textpad');
   };
 
-  const addTab = () => {
+  const addTab = (codeTemplate = false) => {
     const id = `tab-${Date.now()}`;
-    const name = `Untitled-${tabs.length + 1}.md`;
+    const ext = codeTemplate ? 'ts' : 'md';
+    const name = `Untitled-${tabs.length + 1}.${ext}`;
     setTabs((prev) => [...prev, { id, path: `home:/Documents/${name}`, name, content: '', dirty: false }]);
     setActiveId(id);
     setPendingDraft(null);
+    if (codeTemplate) setEditorMode('code');
     onTitleChangeRef.current?.(`Textpad — ${name}`);
     focusEditor();
   };
@@ -819,6 +867,9 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
       const path = `home:/Documents/${file.name}`;
       setTabs((prev) => [...prev, { id, path, name: file.name, content: text, dirty: true }]);
       setActiveId(id);
+      if (CODE_MODE_LANGS.has(detectLanguageFromPath(path))) {
+        setEditorMode('code');
+      }
       scheduleDraftSave(id, path, text);
       notify(`Loaded "${file.name}" into a new tab.`, 'success', 'textpad');
     }
@@ -832,12 +883,21 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
     return { words, lines, chars: text.length, readMins };
   }, [active.content]);
 
-  const lineCountArray = useMemo(() => Array.from({ length: stats.lines }, (_, i) => i + 1), [stats.lines]);
+  const jsonFormattedPreview = useMemo(() => {
+    if (activeLang !== 'json') return null;
+    try {
+      return { ok: true as const, value: JSON.stringify(JSON.parse(active.content || '{}'), null, 2) };
+    } catch (err) {
+      return { ok: false as const, error: err instanceof Error ? err.message : 'Invalid JSON' };
+    }
+  }, [activeLang, active.content]);
 
   const saveActiveRef = useRef(saveActive);
   saveActiveRef.current = saveActive;
   const handlePrintRef = useRef(handlePrint);
   handlePrintRef.current = handlePrint;
+  const openGoToLineRef = useRef(openGoToLine);
+  openGoToLineRef.current = openGoToLine;
 
   useEffect(() => {
     if (!isFocused) return;
@@ -852,6 +912,9 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
       } else if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'o') {
         e.preventDefault();
         setOpenModal(true);
+      } else if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'g') {
+        e.preventDefault();
+        openGoToLineRef.current();
       } else if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'p') {
         e.preventDefault();
         handlePrintRef.current();
@@ -861,19 +924,7 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [isFocused]);
 
-  const handleEditorKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Tab') {
-      e.preventDefault();
-      const ta = e.currentTarget;
-      const start = ta.selectionStart ?? 0;
-      const end = ta.selectionEnd ?? 0;
-      const next = active.content.slice(0, start) + '  ' + active.content.slice(end);
-      updateContent(next);
-      requestAnimationFrame(() => {
-        ta.selectionStart = ta.selectionEnd = start + 2;
-      });
-    }
-  };
+  const errorCount = problems.filter((p) => p.severity === 'error').length;
 
   return (
     <div
@@ -893,12 +944,12 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
           e.preventDefault();
           e.stopPropagation();
           setDropActive(false);
-          handleDroppedFiles(e.dataTransfer.files);
+          void handleDroppedFiles(e.dataTransfer.files);
         }
       }}
     >
-      {/* Tab Strip */}
-      <div className="nos-no-print flex items-center gap-1 overflow-x-auto border-b border-[var(--nos-border)] bg-white/[0.03] px-2 py-1.5 select-none">
+      {/* Tab Strip + Hybrid Mode Switcher */}
+      <div className="nos-no-print flex items-center gap-1 overflow-x-auto border-b border-[var(--nos-border)] bg-[var(--nos-fill)] px-2 py-1.5 select-none">
         {tabs.map((t) => (
           <div
             key={t.id}
@@ -908,16 +959,14 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
               const d = readDraft(user.id, t.path);
               setPendingDraft(d && d.content !== t.content ? { path: t.path, draft: d } : null);
             }}
-            className={`flex shrink-0 cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 whitespace-nowrap ${
+            className={`flex shrink-0 cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 whitespace-nowrap transition-colors ${
               t.id === active.id
-                ? 'bg-[var(--nos-primary)]/20 text-[var(--nos-text)] font-medium'
-                : 'text-[var(--nos-muted)] hover:bg-white/8'
+                ? 'bg-[var(--nos-primary)]/18 text-[var(--nos-text)] font-medium'
+                : 'text-[var(--nos-muted)] hover:bg-[var(--nos-fill-hover)]'
             }`}
           >
-            <span className="truncate max-w-[130px]">
-              {t.name}
-              {t.dirty ? ' •' : ''}
-            </span>
+            <span className="truncate max-w-[130px]">{t.name}</span>
+            {t.dirty && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--nos-warning)]" aria-label="Unsaved" />}
             <button
               type="button"
               onClick={(e) => {
@@ -931,11 +980,57 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
             </button>
           </div>
         ))}
-        <button type="button" onClick={addTab} className="shrink-0 rounded-lg p-1.5 hover:bg-white/10" title="New tab">
+        <button
+          type="button"
+          onClick={() => addTab(editorMode === 'code')}
+          className="shrink-0 rounded-lg p-1.5 hover:bg-[var(--nos-fill-hover)]"
+          title="New tab"
+        >
           <Plus className="h-3.5 w-3.5" />
         </button>
 
+        {/* Hybrid Mode Segmented Switch */}
+        <div
+          role="group"
+          aria-label="Editor mode"
+          className="ml-2 flex shrink-0 items-center rounded-lg border border-[var(--nos-border)] bg-[var(--nos-code-bg)]/60 p-0.5"
+        >
+          {(
+            [
+              { id: 'normal', label: 'Normal', icon: FileText },
+              { id: 'code', label: 'Code', icon: Code2 },
+              { id: 'split', label: 'Split', icon: Columns2 },
+            ] as const
+          ).map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setEditorMode(id)}
+              className={`flex items-center gap-1 rounded-md px-2 py-1 text-[10.5px] font-medium whitespace-nowrap transition-colors ${
+                editorMode === id
+                  ? 'bg-[var(--nos-primary)] text-[var(--nos-primary-fg)]'
+                  : 'text-[var(--nos-muted)] hover:text-[var(--nos-text)]'
+              }`}
+              title={`Switch to ${label} mode`}
+            >
+              <Icon className="h-3 w-3" />
+              <span className="hidden sm:inline">{label}</span>
+            </button>
+          ))}
+        </div>
+
         <div className="ml-auto flex shrink-0 items-center gap-1">
+          {isDevStudioFile(activeLang) && (
+            <button
+              type="button"
+              onClick={() => openApp('devstudio', { path: active.path })}
+              className="nos-btn hidden md:inline-flex py-1 px-2 text-[11px] whitespace-nowrap"
+              title="Open file in Dev Studio"
+            >
+              <FileCode2 className="h-3.5 w-3.5 text-[var(--nos-primary)]" />
+              Dev Studio
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setOpenModal(true)}
@@ -948,7 +1043,7 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
             type="button"
             onClick={() => setOutlineOpen((v) => !v)}
             className={`nos-btn hidden sm:inline-flex py-1 px-2 text-[11px] ${outlineOpen ? 'nos-btn-primary' : ''}`}
-            title="Toggle Document Outline"
+            title="Toggle Document & Code Outline"
           >
             <ListTree className="h-3.5 w-3.5" />
           </button>
@@ -956,26 +1051,20 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
             type="button"
             onClick={() => setToolsOpen((v) => !v)}
             className={`nos-btn py-1 px-2 text-[11px] ${toolsOpen ? 'nos-btn-primary' : ''}`}
-            title="Text Formatting Utilities"
+            title="Text & Code Utilities"
           >
             <Sparkles className="h-3.5 w-3.5" />
           </button>
-          <button
-            type="button"
-            onClick={() => setPreviewOpen((v) => !v)}
-            className={`nos-btn py-1 px-2 text-[11px] ${previewOpen ? 'nos-btn-primary' : ''}`}
-            title="Toggle Markdown split preview"
-          >
-            <Eye className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setLineNumbers((v) => !v)}
-            className={`nos-btn hidden sm:inline-flex py-1 px-2 text-[11px] ${lineNumbers ? 'nos-btn-primary' : ''}`}
-            title="Toggle line numbers"
-          >
-            <Hash className="h-3.5 w-3.5" />
-          </button>
+          {editorMode !== 'normal' && (
+            <button
+              type="button"
+              onClick={() => setLineNumbers((v) => !v)}
+              className={`nos-btn hidden sm:inline-flex py-1 px-2 text-[11px] ${lineNumbers ? 'nos-btn-primary' : ''}`}
+              title="Toggle line numbers"
+            >
+              <Hash className="h-3.5 w-3.5" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setWordWrap((v) => !v)}
@@ -995,24 +1084,67 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
           >
             <Search className="h-3.5 w-3.5" />
           </button>
-          <button type="button" onClick={handleCopyAll} className="nos-btn hidden sm:inline-flex py-1 px-2 text-[11px]" title="Copy document">
+          <button type="button" onClick={handleCopyAll} className="nos-btn hidden lg:inline-flex py-1 px-2 text-[11px]" title="Copy document">
             <Copy className="h-3.5 w-3.5" />
           </button>
-          <button type="button" onClick={handlePrint} className="nos-btn hidden sm:inline-flex py-1 px-2 text-[11px]" title="Print document (Ctrl/Cmd + P)">
+          <button type="button" onClick={handlePrint} className="nos-btn hidden lg:inline-flex py-1 px-2 text-[11px]" title="Print document (Ctrl/Cmd + P)">
             <Printer className="h-3.5 w-3.5" />
           </button>
-          <button type="button" onClick={openSaveAsModal} className="nos-btn hidden sm:inline-flex py-1 px-2 text-[11px]">
+          <button type="button" onClick={openSaveAsModal} className="nos-btn hidden sm:inline-flex py-1 px-2 text-[11px] whitespace-nowrap">
             <FilePlus2 className="h-3.5 w-3.5" /> Save As
           </button>
-          <button type="button" onClick={() => void saveActive()} className="nos-btn nos-btn-primary py-1 px-2.5 text-[11px]">
+          <button type="button" onClick={() => void saveActive()} className="nos-btn nos-btn-primary py-1 px-2.5 text-[11px] whitespace-nowrap">
             <Save className="h-3.5 w-3.5" /> Save
           </button>
         </div>
       </div>
 
-      {/* Text Tools Ribbon */}
+      {/* Normal Mode Prose Formatting Ribbon */}
+      {isProse && (
+        <div className="nos-no-print flex items-center gap-1 overflow-x-auto border-b border-[var(--nos-border)] bg-[var(--nos-code-bg)]/35 px-2.5 py-1 text-[11px] select-none">
+          <button type="button" onClick={() => insertSnippet('# ', '', 'Heading')} className="rounded-md p-1.5 hover:bg-[var(--nos-fill-hover)]" title="Heading 1">
+            <Heading1 className="h-3.5 w-3.5" />
+          </button>
+          <button type="button" onClick={() => insertSnippet('## ', '', 'Section')} className="rounded-md p-1.5 hover:bg-[var(--nos-fill-hover)]" title="Heading 2">
+            <Heading2 className="h-3.5 w-3.5" />
+          </button>
+          <span className="mx-1 h-4 w-px bg-[var(--nos-border)]" />
+          <button type="button" onClick={() => insertSnippet('**', '**', 'bold')} className="rounded-md p-1.5 hover:bg-[var(--nos-fill-hover)]" title="Bold">
+            <Bold className="h-3.5 w-3.5" />
+          </button>
+          <button type="button" onClick={() => insertSnippet('*', '*', 'italic')} className="rounded-md p-1.5 hover:bg-[var(--nos-fill-hover)]" title="Italic">
+            <Italic className="h-3.5 w-3.5" />
+          </button>
+          <button type="button" onClick={() => insertSnippet('`', '`', 'code')} className="rounded-md p-1.5 hover:bg-[var(--nos-fill-hover)]" title="Inline code">
+            <Code2 className="h-3.5 w-3.5" />
+          </button>
+          <span className="mx-1 h-4 w-px bg-[var(--nos-border)]" />
+          <button type="button" onClick={() => insertSnippet('- ', '', 'Item')} className="rounded-md p-1.5 hover:bg-[var(--nos-fill-hover)]" title="Bullet list">
+            <List className="h-3.5 w-3.5" />
+          </button>
+          <button type="button" onClick={() => insertSnippet('- [ ] ', '', 'Task')} className="rounded-md p-1.5 hover:bg-[var(--nos-fill-hover)]" title="Checklist item">
+            <CheckSquare className="h-3.5 w-3.5" />
+          </button>
+          <button type="button" onClick={() => insertSnippet('> ', '', 'Quote')} className="rounded-md p-1.5 hover:bg-[var(--nos-fill-hover)]" title="Blockquote">
+            <Quote className="h-3.5 w-3.5" />
+          </button>
+          <button type="button" onClick={() => insertSnippet('[', '](https://example.com)', 'Link text')} className="rounded-md p-1.5 hover:bg-[var(--nos-fill-hover)]" title="Insert link">
+            <Link2 className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => insertSnippet('\n| Column A | Column B |\n| --- | --- |\n| Value 1 | Value 2 |\n')}
+            className="rounded-md p-1.5 hover:bg-[var(--nos-fill-hover)]"
+            title="Insert table"
+          >
+            <Table2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Utilities Ribbon */}
       {toolsOpen && (
-        <div className="nos-no-print flex flex-wrap items-center gap-1.5 border-b border-[var(--nos-border)] bg-black/20 px-3 py-1.5 text-[11px]">
+        <div className="nos-no-print flex flex-wrap items-center gap-1.5 border-b border-[var(--nos-border)] bg-[var(--nos-code-bg)]/55 px-3 py-1.5 text-[11px]">
           <span className="mr-1 font-semibold text-[var(--nos-muted)]">Utilities:</span>
           <button type="button" onClick={insertTimestamp} className="nos-btn py-1 px-2 text-[11px]">
             Insert AD/BS Date
@@ -1026,6 +1158,44 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
           <button type="button" onClick={dedupeDocumentLines} className="nos-btn py-1 px-2 text-[11px]">
             Deduplicate Lines
           </button>
+          <button type="button" onClick={trimTrailingWhitespace} className="nos-btn py-1 px-2 text-[11px]">
+            Trim Trailing Spaces
+          </button>
+          <button type="button" onClick={openGoToLine} className="nos-btn py-1 px-2 text-[11px]">
+            Go to Line (Ctrl+G)
+          </button>
+        </div>
+      )}
+
+      {/* Security Caution Banner */}
+      {showThreatCaution && (
+        <div className="nos-no-print flex flex-wrap items-center justify-between gap-2 border-b border-red-500/35 bg-red-500/12 px-3 py-1.5 text-[11px] text-[var(--nos-text)]">
+          <span className="flex min-w-0 items-center gap-2">
+            <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[var(--nos-text-danger)]" />
+            <span className="truncate">
+              <strong>Security Caution:</strong> {threatScan.findings[0]?.title}
+              {threatScan.findings.length > 1 ? ` (+${threatScan.findings.length - 1} more)` : ''}
+            </span>
+          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => openApp('security', { tab: 'antivirus' })}
+              className="nos-btn py-0.5 px-2 text-[10.5px]"
+            >
+              Inspect in Security
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setDismissedThreatKey((prev) => ({ ...prev, [active.id]: activeThreatSig }))
+              }
+              className="p-0.5 text-[var(--nos-muted)] hover:text-[var(--nos-text)]"
+              aria-label="Dismiss security caution"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -1053,7 +1223,7 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
 
       {/* Find & Replace Toolbar */}
       {findOpen && (
-        <div className="nos-no-print flex flex-wrap items-center gap-1.5 border-b border-[var(--nos-border)] bg-black/20 px-3 py-2">
+        <div className="nos-no-print flex flex-wrap items-center gap-1.5 border-b border-[var(--nos-border)] bg-[var(--nos-code-bg)]/55 px-3 py-2">
           <div className="flex items-center gap-1">
             <input
               ref={findInputRef}
@@ -1124,26 +1294,31 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
         </div>
       )}
 
-      {/* Editor Surface (+ Outline + Gutter + Split Markdown Preview) */}
+      {/* Main Workspace Surface (+ Outline + Code/Prose Editor + Live Split Preview) */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {outlineOpen && (
-          <aside className="nos-no-print hidden sm:flex w-44 shrink-0 flex-col border-r border-[var(--nos-border)] bg-black/15">
+          <aside className="nos-no-print hidden sm:flex w-48 shrink-0 flex-col border-r border-[var(--nos-border)] bg-[var(--nos-code-bg)]/35">
             <div className="border-b border-[var(--nos-border)] px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--nos-muted)]">
-              Outline ({outlineHeadings.length})
+              Outline ({outlineSymbols.length})
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5 space-y-0.5">
-              {outlineHeadings.length === 0 ? (
-                <p className="p-2 text-[11px] text-[var(--nos-muted)]">Add # headings to build an outline.</p>
+              {outlineSymbols.length === 0 ? (
+                <p className="p-2 text-[11px] text-[var(--nos-muted)]">
+                  Add Markdown headings or code functions/classes to populate outline.
+                </p>
               ) : (
-                outlineHeadings.map((h) => (
+                outlineSymbols.map((sym) => (
                   <button
-                    key={`${h.lineIndex}-${h.text}`}
+                    key={`${sym.lineIndex}-${sym.name}`}
                     type="button"
-                    onClick={() => jumpToLine(h.lineIndex)}
-                    className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-[11px] hover:bg-white/8"
-                    style={{ paddingLeft: `${h.level * 8}px` }}
+                    onClick={() => jumpToLine(sym.lineIndex + 1)}
+                    className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-[11px] hover:bg-[var(--nos-fill-hover)]"
+                    style={{ paddingLeft: `${sym.level * 8}px` }}
                   >
-                    <span className="truncate">{h.text || 'Untitled'}</span>
+                    <span className="font-mono-tabular text-[9px] uppercase text-[var(--nos-primary)]/80">
+                      {sym.kind === 'heading' ? 'H' + sym.level : sym.kind === 'function' ? 'fn' : sym.kind === 'class' ? 'cl' : '§'}
+                    </span>
+                    <span className="truncate">{sym.name || 'Untitled'}</span>
                   </button>
                 ))
               )}
@@ -1151,76 +1326,112 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
           </aside>
         )}
 
-        <div
-          className={`relative min-h-0 flex-1 overflow-hidden flex ${previewOpen ? 'hidden md:flex' : 'flex'}`}
-          style={{ ['--nos-editor-font-size' as string]: `${fontSize}px` }}
-        >
-          {lineNumbers && (
-            <div
-              ref={gutterRef}
-              aria-hidden="true"
-              className="nos-no-print w-10 shrink-0 overflow-hidden border-r border-[var(--nos-border)] bg-black/15 py-3.5 pr-2 text-right font-mono-tabular text-[var(--nos-muted)] select-none"
-              style={{ fontSize: `${fontSize}px`, lineHeight: 1.65 }}
-            >
-              {lineCountArray.map((n) => (
-                <div key={n}>{n}</div>
-              ))}
-            </div>
-          )}
+        <CodeEditorSurface
+          value={active.content}
+          onChange={updateContent}
+          language={activeLang}
+          fontSize={fontSize}
+          wordWrap={wordWrap}
+          lineNumbers={lineNumbers}
+          tabSize={tabSize}
+          proseMode={isProse}
+          findMatches={matches}
+          activeMatchIdx={clampedMatchIdx}
+          placeholder={
+            isProse
+              ? 'Write notes, journal entries, checklists, or Markdown…'
+              : `Write ${getLanguageLabel(activeLang)} code… (Ctrl+/ to comment, Ctrl+G to jump)`
+          }
+          ariaLabel={`Editing ${active.name}`}
+          onCursorChange={setCursorState}
+          onSaveShortcut={() => void saveActive()}
+          jumpRequest={jumpRequest}
+          textareaRef={textareaRef}
+          problemLines={problemLines}
+          className={showSplitPreview ? 'hidden md:flex' : 'flex'}
+        />
 
-          <div
-            className="relative min-h-0 flex-1 overflow-hidden cursor-text"
-            onClick={() => {
-              if (document.activeElement !== textareaRef.current) {
-                focusEditor();
-              }
-            }}
-          >
-            <div
-              ref={backdropRef}
-              aria-hidden="true"
-              className={`nos-editor-layer nos-no-print pointer-events-none absolute inset-0 overflow-hidden text-transparent ${
-                wordWrap ? '' : 'is-nowrap'
-              }`}
-            >
-              {highlightedContent}
+        {showSplitPreview && (
+          <div className="nos-no-print flex w-full md:w-[46%] shrink-0 flex-col border-l border-[var(--nos-border)] bg-[var(--nos-code-bg)]/30">
+            <div className="flex items-center justify-between border-b border-[var(--nos-border)] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--nos-muted)]">
+              <span>
+                {activeLang === 'html'
+                  ? 'Sandboxed HTML Preview'
+                  : activeLang === 'json'
+                    ? 'Formatted JSON View'
+                    : 'Live Markdown Preview'}
+              </span>
+              <span className="font-mono-tabular">{getLanguageLabel(activeLang)}</span>
             </div>
-            <textarea
-              ref={textareaRef}
-              value={active.content}
-              onChange={(e) => updateContent(e.target.value)}
-              onKeyDown={handleEditorKeyDown}
-              onScroll={syncScroll}
-              wrap={wordWrap ? 'soft' : 'off'}
-              placeholder="Start typing notes, code, tables, or Markdown…"
-              aria-label={`Editing ${active.name}`}
-              className={`nos-editor-layer nos-printable-content relative z-10 h-full w-full resize-none overflow-auto bg-transparent text-[var(--nos-text)] outline-none select-text ${
-                wordWrap ? '' : 'is-nowrap'
-              }`}
-              spellCheck={true}
-            />
-          </div>
-        </div>
-
-        {previewOpen && (
-          <div className="nos-no-print w-full md:w-[46%] shrink-0 overflow-y-auto border-l border-[var(--nos-border)] bg-black/15 p-4 select-text">
-            {active.content.trim() ? (
-              renderMarkdownBlocks(active.content, toggleMarkdownCheckbox)
+            {activeLang === 'html' ? (
+              <iframe
+                title={`Preview of ${active.name}`}
+                sandbox="allow-scripts"
+                srcDoc={active.content}
+                className="min-h-0 flex-1 w-full bg-white"
+              />
+            ) : activeLang === 'json' && jsonFormattedPreview ? (
+              <div className="min-h-0 flex-1 overflow-auto p-3 font-mono-tabular text-[11px]">
+                {jsonFormattedPreview.ok ? (
+                  <pre className="whitespace-pre-wrap text-[var(--nos-text)]">{jsonFormattedPreview.value}</pre>
+                ) : (
+                  <div className="rounded-xl border border-[var(--nos-danger)]/35 bg-[var(--nos-danger)]/10 p-3 text-[var(--nos-text-danger)]">
+                    {jsonFormattedPreview.error}
+                  </div>
+                )}
+              </div>
             ) : (
-              <p className="text-xs text-[var(--nos-muted)]">
-                Start typing Markdown on the left to preview headings, interactive checklists, tables, and code fences.
-              </p>
+              <div
+                style={{ fontSize: 'var(--nos-reader-font, 14px)' }}
+                className="min-h-0 flex-1 overflow-y-auto p-4 select-text"
+              >
+                {active.content.trim() ? (
+                  renderMarkdownBlocks(active.content, toggleMarkdownCheckbox)
+                ) : (
+                  <p className="text-xs text-[var(--nos-muted)]">
+                    Start typing Markdown on the left to preview headings, interactive checklists, tables, and code fences.
+                  </p>
+                )}
+              </div>
             )}
           </div>
         )}
       </div>
+
+      {/* Collapsible Lightweight Problems Drawer */}
+      {problemsOpen && (
+        <div className="nos-no-print max-h-36 overflow-y-auto border-t border-[var(--nos-border)] bg-[var(--nos-code-bg)]/65 p-2 space-y-1">
+          {problems.length === 0 ? (
+            <div className="px-2 py-1 text-[11px] text-[var(--nos-text-success)]">No syntax issues detected.</div>
+          ) : (
+            problems.map((p, idx) => (
+              <button
+                key={`${p.line}-${p.column}-${idx}`}
+                type="button"
+                onClick={() => jumpToLine(p.line)}
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-[11px] hover:bg-[var(--nos-fill-hover)]"
+              >
+                <AlertCircle
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    p.severity === 'error' ? 'text-[var(--nos-text-danger)]' : 'text-[var(--nos-text-warning)]'
+                  }`}
+                />
+                <span className="font-mono-tabular text-[var(--nos-muted)] shrink-0">
+                  Ln {p.line}:{p.column}
+                </span>
+                <span className="truncate text-[var(--nos-text)]">{p.message}</span>
+              </button>
+            ))
+          )}
+        </div>
+      )}
 
       {/* Drag & Drop Text File Overlay */}
       {dropActive && (
         <div className="nos-no-print pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-black/75 backdrop-blur-sm">
           <div className="nos-glass flex flex-col items-center gap-2 rounded-3xl px-8 py-6 text-center">
             <Upload className="h-7 w-7 text-[var(--nos-primary)]" />
-            <div className="text-sm font-semibold">Drop text file to open in new tab</div>
+            <div className="text-sm font-semibold">Drop text or code file to open in new tab</div>
           </div>
         </div>
       )}
@@ -1262,7 +1473,7 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
                       setOpenModal(false);
                       void openVfsPathInTab(entry.path, true);
                     }}
-                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs hover:bg-white/10"
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs hover:bg-[var(--nos-fill-hover)]"
                   >
                     <FileIcon className="h-3.5 w-3.5 shrink-0 text-[var(--nos-primary)]" />
                     <div className="min-w-0 flex-1">
@@ -1277,15 +1488,63 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
         </div>
       )}
 
-      {/* Footer Status */}
-      <div className="nos-no-print flex flex-wrap items-center justify-between gap-2 border-t border-[var(--nos-border)] bg-black/15 px-3 py-1.5 font-mono-tabular text-[10px] text-[var(--nos-muted)] select-none">
-        <span className="truncate max-w-[44%]">{active.path}</span>
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1">
+      {/* Hybrid Editor Status Bar */}
+      <div className="nos-no-print flex flex-wrap items-center justify-between gap-2 border-t border-[var(--nos-border)] bg-[var(--nos-fill)] px-3 py-1 font-mono-tabular text-[10px] text-[var(--nos-muted)] select-none">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="truncate max-w-[180px] sm:max-w-[260px]" title={active.path}>
+            {active.path}
+          </span>
+          <button
+            type="button"
+            onClick={() => setProblemsOpen((v) => !v)}
+            className={`flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-[var(--nos-fill-hover)] ${
+              errorCount > 0 ? 'text-[var(--nos-text-danger)]' : problems.length > 0 ? 'text-[var(--nos-text-warning)]' : ''
+            }`}
+            title="Toggle diagnostics drawer"
+          >
+            <AlertCircle className="h-3 w-3" />
+            <span>{problems.length}</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={openGoToLine}
+            className="rounded px-1 py-0.5 hover:bg-[var(--nos-fill-hover)] hover:text-[var(--nos-text)]"
+            title="Go to line (Ctrl/Cmd + G)"
+          >
+            Ln {cursorState.line}, Col {cursorState.col}
+            {cursorState.selChars > 0 ? ` (${cursorState.selChars} sel)` : ''}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTabSize((s) => (s === 2 ? 4 : 2))}
+            className="hidden sm:inline rounded px-1 py-0.5 hover:bg-[var(--nos-fill-hover)] hover:text-[var(--nos-text)]"
+            title="Switch indentation width"
+          >
+            Spaces: {tabSize}
+          </button>
+
+          <select
+            aria-label="Syntax language"
+            value={activeLang}
+            onChange={(e) => setActiveLanguage(e.target.value as CodeLanguageId)}
+            className="rounded border border-[var(--nos-border)] bg-[var(--nos-input-bg)] px-1.5 py-0.5 text-[10px] text-[var(--nos-text)] outline-none focus:border-[var(--nos-primary)]"
+          >
+            {CODE_LANGUAGE_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+
+          <div className="hidden md:flex items-center gap-1">
             <button
               type="button"
               onClick={() => setFontSize((s) => Math.max(11, s - 1))}
-              className="rounded p-0.5 hover:bg-white/10 hover:text-[var(--nos-text)]"
+              className="rounded p-0.5 hover:bg-[var(--nos-fill-hover)] hover:text-[var(--nos-text)]"
               title="Decrease editor font size"
             >
               <Minus className="h-3 w-3" />
@@ -1294,17 +1553,18 @@ export const TextpadApp: React.FC<AppRuntimeProps> = ({
             <button
               type="button"
               onClick={() => setFontSize((s) => Math.min(20, s + 1))}
-              className="rounded p-0.5 hover:bg-white/10 hover:text-[var(--nos-text)]"
+              className="rounded p-0.5 hover:bg-[var(--nos-fill-hover)] hover:text-[var(--nos-text)]"
               title="Increase editor font size"
             >
               <Plus className="h-3 w-3" />
             </button>
           </div>
-          <span>
+
+          <span className="hidden lg:inline">
             {active.lastSavedDraftAt
-              ? `Draft saved ${new Date(active.lastSavedDraftAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · `
+              ? `Draft ${new Date(active.lastSavedDraftAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · `
               : ''}
-            {stats.lines} ln · {stats.words} words · ~{stats.readMins}m read · {stats.chars} chars
+            {stats.lines} ln · {stats.words}w · ~{stats.readMins}m · UTF-8
           </span>
         </div>
       </div>

@@ -447,12 +447,14 @@ describe('nOS 2.4 Notifications, Desktop Validation & Zero Native-Dialog Guards'
 import {
   VFS_ROOT,
   copyUserEntry,
+  deleteUserEntry,
   emptyTrash,
   getStorageUsage,
   listTrash,
   moveToTrash,
   readUserFile,
   restoreFromTrash,
+  saveUserSettings,
   searchUserFiles,
   writeUserFile,
 } from '../server/vfs.ts';
@@ -1624,6 +1626,20 @@ describe('Phases 1-4 Distro Contracts & Agent Safety', () => {
     const broker = new AgentConsentBroker();
     assert.equal(broker.canExecute('read'), false);
 
+    // Secure default: Read-Only Safe Mode blocks write/control requests without prompting
+    const blockedByDefault = await broker.requestAccess({
+      actor: 'Test MCP Agent',
+      source: 'mcp',
+      scope: 'control',
+      toolName: 'vfs.write',
+      summary: 'Write audit marker while safe mode is on',
+      ttlSeconds: 60,
+    });
+    assert.equal(blockedByDefault, false);
+    assert.equal(broker.getState().status, 'idle');
+
+    // Once user disables Read-Only Safe Mode, consent overlay & session lifecycle apply
+    broker.setPolicy({ readOnlySafeMode: false });
     const reqPromise = broker.requestAccess({
       actor: 'Test MCP Agent',
       source: 'mcp',
@@ -1891,6 +1907,472 @@ describe('Kore Native Modules: kore.net & kore.location', () => {
     );
     assert.equal(allowedNetStatus.ok, true);
     assert.equal(typeof (allowedNetStatus.result as { online: boolean }).online, 'boolean');
+  });
+});
+
+import {
+  computeAppletRatingMap,
+  filterAndSortAppletsByRating,
+  isValidStoreReview,
+} from '../src/lib/storeCatalog.ts';
+
+describe('App Store Reviews & Rating Filter Helpers', () => {
+  it('validates reviews, aggregates averages accurately, and filters/sorts applets deterministically', () => {
+    assert.equal(
+      isValidStoreReview({
+        id: 'r1',
+        appletId: 'applet-kanban',
+        author: 'alice',
+        rating: 5,
+        comment: 'Fast and clean',
+        updatedAt: '2027-01-01T00:00:00.000Z',
+      }),
+      true
+    );
+    assert.equal(
+      isValidStoreReview({
+        id: 'bad',
+        appletId: 'applet-kanban',
+        author: 'alice',
+        rating: 6,
+        updatedAt: '2027-01-01T00:00:00.000Z',
+      }),
+      false
+    );
+
+    const reviews = [
+      { id: '1', appletId: 'applet-kanban', author: 'a', rating: 5, comment: 'Great board', updatedAt: '2027-01-01T00:00:00.000Z' },
+      { id: '2', appletId: 'applet-kanban', author: 'b', rating: 4, updatedAt: '2027-01-01T00:01:00.000Z' },
+      { id: '3', appletId: 'applet-pomodoro', author: 'a', rating: 3, comment: 'Useful timer', updatedAt: '2027-01-01T00:02:00.000Z' },
+    ];
+    const map = computeAppletRatingMap(reviews);
+    assert.equal(map['applet-kanban']?.average, 4.5);
+    assert.equal(map['applet-kanban']?.count, 2);
+    assert.equal(map['applet-kanban']?.latestComment, 'Great board');
+    assert.equal(map['applet-pomodoro']?.average, 3);
+
+    const subset = STORE_APPLETS.slice(0, 3); // kanban, pomodoro, scratchpad (unrated)
+    const desc = filterAndSortAppletsByRating(subset, map, 'rating-desc');
+    assert.deepEqual(desc.map((a) => a.id), ['applet-kanban', 'applet-pomodoro', 'applet-scratchpad']);
+
+    const asc = filterAndSortAppletsByRating(subset, map, 'rating-asc');
+    assert.deepEqual(asc.map((a) => a.id), ['applet-pomodoro', 'applet-kanban', 'applet-scratchpad']);
+
+    const fourPlus = filterAndSortAppletsByRating(subset, map, 'min-4');
+    assert.deepEqual(fourPlus.map((a) => a.id), ['applet-kanban']);
+
+    const unrated = filterAndSortAppletsByRating(subset, map, 'unrated');
+    assert.deepEqual(unrated.map((a) => a.id), ['applet-scratchpad']);
+
+    const mostReviewed = filterAndSortAppletsByRating(subset, map, 'most-reviewed');
+    assert.deepEqual(mostReviewed.map((a) => a.id), ['applet-kanban', 'applet-pomodoro', 'applet-scratchpad']);
+  });
+});
+
+import {
+  NOS_RPC_METHODS,
+  createWebFallbackDriver,
+  generateNosSdkTypesDts,
+  normalizeIncomingBridgeMessage,
+} from '../src/sdk/index.ts';
+import {
+  analyzeImportedBundle,
+  buildZipArchive,
+  parseZipArchive,
+  stripCommonRootPrefix,
+} from '../src/lib/bundleImporter.ts';
+import { buildNosPkgEnvelope, validatePwaManifest } from '../src/lib/pwaManifestValidator.ts';
+import {
+  deleteUserAppBundle,
+  evaluateEmbeddabilityHeaders,
+  readUserAppBundleAsset,
+  writeUserAppBundle,
+} from '../server/pwaHost.ts';
+
+describe('Universal Dev SDK v2.1, nospkg/v2 Bundles & CLI', () => {
+  it('unifies JSON-RPC 2.0, legacy __nosSdk, and nos-plugin-rpc envelopes and enforces nonce + consent', async () => {
+    assert.ok(NOS_RPC_METHODS.length >= 18);
+    assert.ok(generateNosSdkTypesDts().includes('export interface NosClient'));
+
+    const legacyPlugin = normalizeIncomingBridgeMessage({
+      type: 'nos-plugin-rpc',
+      id: 7,
+      method: 'vfs.opfs.read',
+      params: { path: 'opfs:/note.txt' },
+    });
+    assert.equal(legacyPlugin?.envelope, 'legacy-plugin');
+    assert.equal(legacyPlugin?.method, 'fs.readText');
+
+    const jsonRpc = normalizeIncomingBridgeMessage({
+      jsonrpc: '2.0',
+      id: 'r1',
+      method: 'sdk.handshake',
+      params: {},
+      nonce: 'abc',
+    });
+    assert.equal(jsonRpc?.envelope, 'jsonrpc');
+    assert.equal(jsonRpc?.nonce, 'abc');
+
+    // Nonce mismatch is rejected
+    const badNonce = await handleNosSdkRequest(
+      { jsonrpc: '2.0', id: 'n1', method: 'theme.get', nonce: 'wrong' },
+      { appId: 'nonce-app', title: 'Nonce', theme: 'liquid', scheme: 'dark', capabilities: [], expectedNonce: 'expected' }
+    );
+    assert.equal(badNonce.ok, false);
+    assert.match(badNonce.error || '', /nonce/i);
+
+    // Interactive consent allows a one-time call without mutating global cap grant
+    let prompted = 0;
+    const consented = await handleNosSdkRequest(
+      { jsonrpc: '2.0', id: 'c1', method: 'kore.net.status' },
+      {
+        appId: 'consent-once-app',
+        title: 'Consent App',
+        theme: 'liquid',
+        scheme: 'dark',
+        capabilities: [],
+        onRequestConsent: async () => {
+          prompted += 1;
+          return 'once';
+        },
+      }
+    );
+    assert.equal(prompted, 1);
+    assert.equal(consented.ok, true);
+
+    // Web fallback driver operates cleanly without nOS host shell
+    const webDriver = createWebFallbackDriver('unit-web');
+    assert.equal(webDriver.kind, 'web');
+    const hs = await webDriver.call<{ runtime: string }>('sdk.handshake');
+    assert.equal(hs.runtime, 'web');
+    const theme = await webDriver.call<{ scheme: string }>('theme.get');
+    assert.ok(theme.scheme === 'light' || theme.scheme === 'dark');
+    webDriver.dispose?.();
+  });
+
+  it('roundtrips pure-TS ZIP archives, strips wrapper folders, and emits nospkg/v2 with file_handlers', async () => {
+    assert.deepEqual(stripCommonRootPrefix(['dist/index.html', 'dist/assets/app.js']), ['index.html', 'assets/app.js']);
+
+    const enc = new TextEncoder();
+    const zipBytes = buildZipArchive([
+      { path: 'dist/index.html', data: enc.encode('<!doctype html><html><head></head><body>Hi</body></html>') },
+      { path: 'dist/assets/app.js', data: enc.encode('console.log("ok")') },
+      {
+        path: 'dist/manifest.webmanifest',
+        data: enc.encode(
+          JSON.stringify({
+            name: 'Demo Vite App',
+            short_name: 'Demo',
+            file_handlers: [{ action: './open', accept: { 'text/plain': ['.txt', '.md'] } }],
+          })
+        ),
+      },
+    ]);
+    const parsed = await parseZipArchive(zipBytes);
+    assert.equal(parsed.length, 3);
+    assert.ok(parsed.some((f) => f.path === 'index.html'));
+    assert.ok(parsed.some((f) => f.path === 'assets/app.js'));
+
+    const summary = await analyzeImportedBundle(parsed, 'Fallback');
+    assert.equal(summary.name, 'Demo Vite App');
+    assert.equal(summary.frameworkHint, 'Vite / React / TS Bundle');
+    assert.ok(summary.integrityHash.length >= 8);
+
+    const mfVal = validatePwaManifest(summary.manifestJson || '{}');
+    assert.equal(mfVal.normalized.file_handlers.length, 1);
+
+    const env = buildNosPkgEnvelope({
+      id: summary.id,
+      name: summary.name,
+      mode: 'bundle',
+      entryPoint: 'index.html',
+      integrityHash: summary.integrityHash,
+      capabilities: ['storage'],
+      manifestJson: summary.manifestJson,
+    });
+    assert.equal(env.format, 'nospkg/v2');
+  });
+
+  it('evaluates PWA embeddability headers and serves path-confined bundles with SPA fallback', () => {
+    assert.equal(evaluateEmbeddabilityHeaders({ 'X-Frame-Options': 'DENY' }).embeddable, false);
+    assert.equal(evaluateEmbeddabilityHeaders({ 'X-Frame-Options': 'SAMEORIGIN' }).embeddable, false);
+    assert.equal(
+      evaluateEmbeddabilityHeaders({ 'Content-Security-Policy': "frame-ancestors 'none'" }).embeddable,
+      false
+    );
+    assert.equal(evaluateEmbeddabilityHeaders({ 'Content-Type': 'text/html' }).embeddable, true);
+
+    const testUser = `bundle_test_${Date.now()}`;
+    const userRoot = path.join(VFS_ROOT, testUser);
+    try {
+      const saved = writeUserAppBundle(testUser, 'demo-vite-app', [
+        { path: 'index.html', contentBase64: Buffer.from('<h1>Hello Bundle</h1>').toString('base64') },
+        { path: 'assets/main.js', contentBase64: Buffer.from('export const x = 1;').toString('base64') },
+      ]);
+      assert.equal(saved.fileCount, 2);
+
+      const index = readUserAppBundleAsset(testUser, 'demo-vite-app', 'index.html');
+      assert.equal(index?.buffer.toString('utf8'), '<h1>Hello Bundle</h1>');
+      assert.equal(index?.isHtml, true);
+
+      // SPA route fallback to index.html
+      const spa = readUserAppBundleAsset(testUser, 'demo-vite-app', 'settings/profile');
+      assert.equal(spa?.buffer.toString('utf8'), '<h1>Hello Bundle</h1>');
+
+      // Missing extensioned asset returns null
+      assert.equal(readUserAppBundleAsset(testUser, 'demo-vite-app', 'assets/missing.js'), null);
+
+      // Path traversal blocked
+      assert.throws(() => readUserAppBundleAsset(testUser, 'demo-vite-app', '../../etc/passwd'));
+
+      deleteUserAppBundle(testUser, 'demo-vite-app');
+      assert.equal(readUserAppBundleAsset(testUser, 'demo-vite-app', 'index.html'), null);
+    } finally {
+      fs.rmSync(userRoot, { recursive: true, force: true });
+    }
+
+    assert.equal(fs.existsSync(path.resolve(process.cwd(), 'packages/nos-sdk/package.json')), true);
+    assert.equal(fs.existsSync(path.resolve(process.cwd(), 'packages/nos-cli/index.mjs')), true);
+  });
+});
+
+describe('Hardening Safeguards & Power Mode Configuration', () => {
+  it('blocks reserved IPv6 prefixes and rejects WS upgrades with Origin when Host is missing', () => {
+    assert.equal(isPrivateOrReservedIp('64:ff9b::7f00:1'), true);
+    assert.equal(isPrivateOrReservedIp('100::1'), true);
+    assert.equal(isPrivateOrReservedIp('2001:db8::1'), true);
+    assert.equal(isValidWsOrigin('https://example.com', undefined), false);
+    assert.equal(isValidWsOrigin('https://example.com', ''), false);
+    assert.equal(isValidWsOrigin('https://example.com', 'example.com'), true);
+    assert.equal(isValidWsOrigin(undefined, 'example.com'), true);
+  });
+
+  it('prevents direct writes/deletes to protected system metadata while preserving app data paths and skips dotfiles in bundles', () => {
+    const testUser = `hardening_test_${Date.now()}`;
+    const userRoot = path.join(VFS_ROOT, testUser);
+    try {
+      assert.throws(() => writeUserFile(testUser, 'home:/.nos/settings.json', '{}'));
+      assert.throws(() => deleteUserEntry(testUser, 'home:/.Trash'));
+      const savedApp = writeUserFile(testUser, 'home:/.nos/calendar.json', '[]');
+      assert.equal(savedApp.name, 'calendar.json');
+
+      const bundle = writeUserAppBundle(testUser, 'safe-bundle', [
+        { path: 'index.html', contentBase64: Buffer.from('<p>ok</p>').toString('base64') },
+        { path: '.env', contentBase64: Buffer.from('SECRET=nope').toString('base64') },
+      ]);
+      assert.equal(bundle.fileCount, 1);
+      assert.equal(readUserAppBundleAsset(testUser, 'safe-bundle', '.env'), null);
+    } finally {
+      fs.rmSync(userRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('strips dangerous keys in settings and normalizes persisted Power Mode preferences', () => {
+    const testUser = `settings_power_${Date.now()}`;
+    const userRoot = path.join(VFS_ROOT, testUser);
+    try {
+      const payload = JSON.parse('{"theme":"liquid","__proto__":{"polluted":true}}') as Record<string, unknown>;
+      const saved = saveUserSettings(testUser, payload);
+      assert.equal(Object.prototype.hasOwnProperty.call(saved, '__proto__'), false);
+      assert.equal(({} as Record<string, unknown>).polluted, undefined);
+    } finally {
+      fs.rmSync(userRoot, { recursive: true, force: true });
+    }
+
+    const migrated = migrateUserSettings({
+      powerProfile: 'eco',
+      ecoReduceBlur: false,
+      ecoAutoHibernateIdle: false,
+      autoRestoreBalancedOnAC: false,
+    }).settings;
+    assert.equal(migrated.powerProfile, 'eco');
+    assert.equal(migrated.ecoReduceBlur, false);
+    assert.equal(migrated.ecoAutoHibernateIdle, false);
+    assert.equal(migrated.autoRestoreBalancedOnAC, false);
+
+    const fallback = migrateUserSettings({ powerProfile: 'turbo' as unknown as 'eco' }).settings;
+    assert.equal(fallback.powerProfile, 'balanced');
+  });
+});
+
+describe('Hybrid Code Editor, Atom Dev Studio & Kernel Renice', () => {
+  it('detects languages, tokenizes code safely, toggles comments, extracts outlines, and flags syntax issues', async () => {
+    const ch = await import('../src/lib/codeHighlighter.js');
+
+    assert.equal(ch.detectLanguageFromPath('home:/Projects/app.tsx'), 'typescript');
+    assert.equal(ch.detectLanguageFromPath('README.md'), 'markdown');
+    assert.equal(ch.detectLanguageFromPath('styles.css'), 'css');
+    assert.equal(ch.detectLanguageFromPath('shader.wgsl'), 'wgsl');
+    assert.equal(ch.detectLanguageFromPath('notes.txt'), 'plaintext');
+
+    const tokens = ch.tokenizeCode('const greet = (n: string) => "hi";', 'typescript');
+    assert.ok(tokens.some((t) => t.type === 'keyword' && t.value === 'const'));
+    assert.ok(tokens.some((t) => t.type === 'string' && t.value === '"hi"'));
+
+    const cursor = ch.offsetToCursor('alpha\nbeta\ngamma', 8);
+    assert.deepEqual(cursor, { line: 2, col: 3 });
+
+    const commented = ch.toggleLineComments('const a = 1;\nconst b = 2;', 0, 20, 'typescript');
+    assert.ok(commented && commented.text.startsWith('// const a = 1;\n// const b = 2;'));
+    const uncommented = ch.toggleLineComments(commented.text, 0, commented.end, 'typescript');
+    assert.equal(uncommented?.text, 'const a = 1;\nconst b = 2;');
+
+    const outline = ch.extractCodeOutline('export function boot() {}\nclass Kernel {}', 'typescript');
+    assert.equal(outline.length, 2);
+    assert.equal(outline[0].name, 'boot');
+    assert.equal(outline[1].name, 'Kernel');
+
+    const badJson = ch.checkLightweightProblems('{"a": }', 'json');
+    assert.equal(badJson.length, 1);
+    assert.equal(badJson[0].severity, 'error');
+
+    const unclosed = ch.checkLightweightProblems('function f() { return 1;', 'javascript');
+    assert.ok(unclosed.some((p) => p.severity === 'error' && p.message.includes('Unclosed')));
+  });
+
+  it('compiles multi-file Atom starter projects into self-contained HTML', async () => {
+    const { ATOM_PROJECT_TEMPLATES, compileProjectToHtml } = await import(
+      '../src/components/devstudio/atomProjects.js'
+    );
+    assert.ok(ATOM_PROJECT_TEMPLATES.length >= 4);
+    const compiled = compileProjectToHtml(ATOM_PROJECT_TEMPLATES[0].files);
+    assert.ok(compiled.includes('<style data-file="styles.css">'));
+    assert.ok(compiled.includes('<script data-file="app.js">'));
+  });
+
+  it('supports dynamic process priority tuning via sys_renice', async () => {
+    const { nativeKernel } = await import('../src/services/kernel.js');
+    const proc = nativeKernel.spawnProcess({ name: 'test-renice', kind: 'daemon', priority: 10 });
+    const updated = nativeKernel.reniceProcess(proc.pid, 4);
+    assert.equal(updated.ok, true);
+    assert.equal(updated.priority, 4);
+    assert.equal(nativeKernel.getProcess(proc.pid)?.priority, 4);
+    assert.equal(nativeKernel.reniceProcess(proc.pid, 99).priority, 20);
+    assert.equal(nativeKernel.reniceProcess(999999, 5).ok, false);
+  });
+});
+
+describe('Security Privacy Monitor & Window Close Animations', () => {
+  it('tracks live hardware/privacy leases, pulses, and per-module blocking', async () => {
+    const { privacyMonitor } = await import('../src/services/privacyMonitor.js');
+    privacyMonitor.resetForTests();
+
+    const stopMic = privacyMonitor.startActivity('mic', 'Messenger', 'Voice call');
+    let snap = privacyMonitor.getSnapshot();
+    assert.equal(snap.modules.mic.active, true);
+    assert.deepEqual(snap.modules.mic.activeSources, ['Messenger']);
+    assert.equal(snap.activeModules.includes('mic'), true);
+
+    stopMic();
+    snap = privacyMonitor.getSnapshot();
+    assert.equal(snap.modules.mic.active, false);
+
+    privacyMonitor.setBlocked('camera', true);
+    assert.equal(privacyMonitor.isBlocked('camera'), true);
+    privacyMonitor.recordBlockedAttempt('camera', 'Messenger', 'Denied by policy');
+    snap = privacyMonitor.getSnapshot();
+    assert.equal(snap.blockedModules.includes('camera'), true);
+    assert.equal(snap.events[0]?.action, 'blocked');
+
+    privacyMonitor.resetForTests();
+  });
+
+  it('builds genie and scale window close keyframes and normalizes windowCloseAnimation', async () => {
+    const { computeGenieCloseKeyframes, computeScaleCloseKeyframes } = await import(
+      '../src/lib/windowMotion.js'
+    );
+    const { migrateUserSettings } = await import('../src/lib/windowManager.js');
+
+    const genie = computeGenieCloseKeyframes(
+      { left: 100, top: 80, width: 640, height: 420 },
+      { left: 390, top: 720, width: 48, height: 48 }
+    );
+    assert.equal(genie.length, 4);
+    assert.equal(genie[0].opacity, 1);
+    assert.ok(String(genie[3].clipPath || '').includes('polygon'));
+
+    const scale = computeScaleCloseKeyframes();
+    assert.equal(scale.length, 2);
+    assert.equal(scale[1].opacity, 0);
+
+    const def = migrateUserSettings({});
+    assert.equal(def.settings.windowCloseAnimation, 'genie');
+    const custom = migrateUserSettings({ windowCloseAnimation: 'scale' });
+    assert.equal(custom.settings.windowCloseAnimation, 'scale');
+  });
+});
+
+describe('Expanded Physics, Emotion, Expression & Color Tokenization System', () => {
+  it('supports 11 spring presets, 6 emotions, 5 expressions, 2D springs, and reduced-motion token collapse', async () => {
+    const physics = await import('../src/lib/physics.js');
+    const { migrateUserSettings } = await import('../src/lib/windowManager.js');
+
+    assert.ok(Object.keys(physics.SPRING_PRESETS).length >= 11);
+    assert.ok(physics.SPRING_PRESETS.magnetic && physics.SPRING_PRESETS.detent && physics.SPRING_PRESETS.zen);
+    assert.ok(Object.keys(physics.MOTION_EMOTIONS).length >= 6);
+    assert.ok(physics.MOTION_EXPRESSIONS.dramatic.hoverLiftPx > physics.MOTION_EXPRESSIONS.subtle.hoverLiftPx);
+
+    let s2 = { x: 0, y: 0, vx: 0, vy: 0 };
+    for (let i = 0; i < 120; i += 1) {
+      s2 = physics.stepSpring2D(s2, 50, -30, 'magnetic', 1 / 60, 'kinetic');
+    }
+    assert.ok(Math.abs(s2.x - 50) < 0.25 && Math.abs(s2.y + 30) < 0.25);
+
+    assert.equal(physics.computeStaggerDelayMs(0, 40), 0);
+    assert.equal(physics.computeStaggerDelayMs(3, 40, 200), 120);
+    assert.equal(physics.computeStaggerDelayMs(99, 40, 200), 200);
+
+    const activeVars = physics.computeMotionSystemVars({
+      presetId: 'detent',
+      expression: 'dramatic',
+      emotion: 'kinetic',
+      speed: 1.2,
+      reducedMotion: false,
+    });
+    assert.ok(activeVars['--nos-ease']?.startsWith('cubic-bezier('));
+    assert.match(activeVars['--nos-stagger-ms'] || '', /^\d+ms$/);
+    assert.ok(Number(activeVars['--nos-emotion-glow']) > 1);
+
+    const reducedVars = physics.computeMotionSystemVars({ reducedMotion: true });
+    assert.equal(reducedVars['--nos-expr-hover-scale'], '1');
+    assert.equal(reducedVars['--nos-expr-lift'], '0px');
+    assert.equal(reducedVars['--nos-stagger-ms'], '0ms');
+
+    const migrated = migrateUserSettings({
+      physicsPreset: 'detent',
+      motionExpression: 'dramatic',
+      motionEmotion: 'kinetic',
+    }).settings;
+    assert.equal(migrated.physicsPreset, 'detent');
+    assert.equal(migrated.motionExpression, 'dramatic');
+    assert.equal(migrated.motionEmotion, 'kinetic');
+  });
+
+  it('builds WCAG-verified color tokens, tonal ramps, and surface elevations across light & dark themes', async () => {
+    const { buildSystemColorTokens, contrastRatio, generateTonalScale } = await import(
+      '../src/lib/colorTokens.js'
+    );
+
+    const ramp = generateTonalScale('#6da8ff');
+    assert.match(ramp[50], /^#[0-9a-f]{6}$/);
+    assert.match(ramp[950], /^#[0-9a-f]{6}$/);
+    assert.ok(contrastRatio(ramp[50], ramp[950]) > 10);
+
+    for (const theme of ['liquid', 'atelier', 'parchment', 'paper'] as const) {
+      for (const seedHex of [undefined, '#fbbf24', '#2563eb', '#ec4899']) {
+        const tokens = buildSystemColorTokens({ theme, seedHex, highContrast: false, emotion: 'warm' });
+        assert.ok(
+          tokens.wcag.primaryFgOnPrimary >= 4.5,
+          `Expected AA >= 4.5 for ${theme} seed=${seedHex ?? 'default'}, got ${tokens.wcag.primaryFgOnPrimary}`
+        );
+        assert.match(tokens.surfaces.s0, /^#[0-9a-f]{6}$/);
+        assert.match(tokens.surfaces.s4, /^#[0-9a-f]{6}$/);
+        assert.ok(tokens.cssVars['--nos-info'] && tokens.cssVars['--nos-tertiary']);
+      }
+    }
+
+    const hc = buildSystemColorTokens({ theme: 'liquid', seedHex: '#6da8ff', highContrast: true });
+    assert.ok(hc.wcag.primaryOnSurface >= 5);
   });
 });
 

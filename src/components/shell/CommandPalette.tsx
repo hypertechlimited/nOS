@@ -10,12 +10,15 @@ import {
   File,
   Folder,
   Keyboard,
+  Layers,
   LayoutGrid,
   Moon,
   Play,
   RotateCcw,
   Search,
+  Share2,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Sun,
   Terminal as TermIcon,
@@ -26,17 +29,22 @@ import { APP_REGISTRY, findAppForFile } from '../../lib/apps';
 import { parseNlCommand } from '../../lib/nlCommandParser';
 import { THEME_REGISTRY } from '../../lib/themes';
 import { vfsSearch } from '../../lib/vfs';
+import { SHELL_PROFILES } from '../../lib/windowManager';
 import { clipboardService } from '../../services/clipboardService';
+import { CONTINUITY_TARGET_LABELS } from '../../services/continuityService';
 import { executeMcpTool } from '../../services/mcpTools';
 import { evaluateWorkflowSafety, workflowService } from '../../services/workflowService';
 import type {
   AppId,
+  ContinuityTarget,
   NlCommandIntent,
   RecentFileEntry,
+  ShellProfile,
   ThemeId,
   UserSettings,
   VfsEntry,
   WindowLaunchArgs,
+  WindowState,
 } from '../../types/os';
 import { AppIconBadge } from '../AppIconBadge';
 
@@ -131,9 +139,16 @@ interface CommandPaletteProps {
   open: boolean;
   query: string;
   recentFiles: RecentFileEntry[];
+  activeWorkspace?: number;
+  autoTilingEnabled?: boolean;
+  shellProfile?: ShellProfile;
+  focusedWindow?: WindowState | null;
   onQueryChange: (q: string) => void;
   onClose: () => void;
   onOpenApp: (appId: AppId, args?: WindowLaunchArgs, opts?: { forceNewWindow?: boolean }) => void;
+  onSwitchWorkspace?: (ws: number) => void;
+  onToggleAutoTiling?: () => void;
+  onSendHandoff?: (win: WindowState, target: ContinuityTarget) => void;
   onTileWindows: () => void;
   onResetAllBounds: () => void;
   onOpenShortcuts: () => void;
@@ -146,9 +161,16 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   open,
   query,
   recentFiles,
+  activeWorkspace = 1,
+  autoTilingEnabled = false,
+  shellProfile = 'hybrid',
+  focusedWindow = null,
   onQueryChange,
   onClose,
   onOpenApp,
+  onSwitchWorkspace,
+  onToggleAutoTiling,
+  onSendHandoff,
   onTileWindows,
   onResetAllBounds,
   onOpenShortcuts,
@@ -426,6 +448,75 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         },
       }));
 
+    const workspaceItems = onSwitchWorkspace
+      ? [1, 2, 3, 4]
+          .filter((ws) => {
+            if (!q) return false;
+            const hay = `ws ${ws} workspace ${ws} switch desktop ${ws}`;
+            return hay.includes(q);
+          })
+          .map((ws) => ({
+            key: `ws-${ws}`,
+            label: `Switch to Workspace ${ws}${ws === activeWorkspace ? ' (Active)' : ''}`,
+            sub: `Jump to virtual desktop ${ws} (Alt+Shift+${ws})`,
+            kind: 'Workspace',
+            badgeId: undefined as AppId | undefined,
+            icon: Layers,
+            run: () => {
+              onClose();
+              onSwitchWorkspace(ws);
+              onNotify(`Switched to Workspace ${ws}.`, 'info');
+            },
+          }))
+      : [];
+
+    const profileItems = (Object.keys(SHELL_PROFILES) as ShellProfile[])
+      .filter((pid) => {
+        if (!q) return false;
+        const prof = SHELL_PROFILES[pid];
+        const hay = `profile os shell ${prof.id} ${prof.label} ${prof.inspiration}`.toLowerCase();
+        return hay.includes(q);
+      })
+      .map((pid) => {
+        const prof = SHELL_PROFILES[pid];
+        return {
+          key: `profile-${pid}`,
+          label: `OS Profile: ${prof.label}${pid === shellProfile ? ' (Active)' : ''}`,
+          sub: `${prof.inspiration} — ${prof.summary}`,
+          kind: 'Shell',
+          badgeId: undefined as AppId | undefined,
+          icon: LayoutGrid,
+          run: () => {
+            onApplyTheme(prof.patch);
+            onClose();
+            onNotify(`Switched OS shell profile to ${prof.label}.`, 'success');
+          },
+        };
+      });
+
+    const handoffItems =
+      focusedWindow && !focusedWindow.minimized && onSendHandoff
+        ? (['desktop', 'tablet', 'phone'] as ContinuityTarget[])
+            .filter((target) => {
+              if (!q) return false;
+              const label = CONTINUITY_TARGET_LABELS[target];
+              const hay = `handoff continuity super device send window ${target} ${label}`.toLowerCase();
+              return hay.includes(q);
+            })
+            .map((target) => ({
+              key: `handoff-${target}`,
+              label: `Handoff "${focusedWindow.title}" → ${CONTINUITY_TARGET_LABELS[target]}`,
+              sub: 'HarmonyOS Super Device instant session continuity',
+              kind: 'Continuity',
+              badgeId: focusedWindow.appId as AppId | undefined,
+              icon: Share2,
+              run: () => {
+                onClose();
+                onSendHandoff(focusedWindow, target);
+              },
+            }))
+        : [];
+
     const themes: Array<{ id: ThemeId; label: string; isLight?: boolean }> = THEME_REGISTRY.map((t) => ({
       id: t.id,
       label: `Switch Theme: ${t.name}${t.isLight ? ' (Light)' : ''}`,
@@ -456,6 +547,64 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           onClose();
           onTileWindows();
         },
+      },
+      ...(onToggleAutoTiling
+        ? [
+            {
+              key: 'act-auto-tile',
+              label: `Auto-Tile WM: ${autoTilingEnabled ? 'Disable' : 'Enable'}`,
+              sub: 'Hyprland-style automatic master-stack window tiling',
+              kind: 'Tiling',
+              badgeId: undefined as AppId | undefined,
+              icon: Layers,
+              run: () => {
+                onClose();
+                onToggleAutoTiling();
+                onNotify(
+                  autoTilingEnabled ? 'Disabled automatic window tiling.' : 'Enabled automatic window tiling.',
+                  'info'
+                );
+              },
+            },
+          ]
+        : []),
+      {
+        key: 'act-av-quick',
+        label: 'Run Quick Antivirus Scan',
+        sub: 'Scan Desktop, Documents, Downloads & Notes via Hybrid AV',
+        kind: 'Security',
+        badgeId: 'security' as AppId | undefined,
+        icon: ShieldCheck,
+        run: () =>
+          handleTriggerIntent({
+            id: 'nl-security-scan-quick',
+            kind: 'tool',
+            title: 'Run Quick Antivirus Scan',
+            summary: 'Inspect Desktop, Documents, Downloads & Notes',
+            toolName: 'security.scan',
+            args: { mode: 'quick' },
+            safety: 'read',
+            mutating: false,
+          }),
+      },
+      {
+        key: 'act-av-deep',
+        label: 'Run Deep Antivirus Scan',
+        sub: 'Full recursive VFS scan across home:/ including hidden folders',
+        kind: 'Security',
+        badgeId: 'security' as AppId | undefined,
+        icon: ShieldCheck,
+        run: () =>
+          handleTriggerIntent({
+            id: 'nl-security-scan-deep',
+            kind: 'tool',
+            title: 'Run Deep Antivirus Scan',
+            summary: 'Inspect all files inside home:/ for signatures & heuristics',
+            toolName: 'security.scan',
+            args: { mode: 'deep' },
+            safety: 'read',
+            mutating: false,
+          }),
       },
       {
         key: 'act-reset-bounds',
@@ -504,10 +653,45 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           onNotify(`Applied ${t.label.replace('Switch Theme: ', '')} theme.`, 'success');
         },
       })),
-    ].filter((i) => !q || i.label.toLowerCase().includes(q) || i.sub.toLowerCase().includes(q));
+    ].filter((i) => !q || i.label.toLowerCase().includes(q) || i.sub.toLowerCase().includes(q) || i.kind.toLowerCase().includes(q));
 
-    return [...agentItems, ...mathItems, ...workflowItems, ...fileItems, ...appItems, ...newWinItems, ...clipItems, ...recentItems, ...actionItems];
-  }, [query, parsedIntent, wfRules, fileHits, recentFiles, handleTriggerIntent, onOpenApp, onClose, onNotify, onOpenClipboard, onTileWindows, onResetAllBounds, onOpenShortcuts, onApplyTheme]);
+    return [
+      ...agentItems,
+      ...mathItems,
+      ...workspaceItems,
+      ...handoffItems,
+      ...profileItems,
+      ...workflowItems,
+      ...fileItems,
+      ...appItems,
+      ...newWinItems,
+      ...clipItems,
+      ...recentItems,
+      ...actionItems,
+    ];
+  }, [
+    query,
+    parsedIntent,
+    wfRules,
+    fileHits,
+    recentFiles,
+    activeWorkspace,
+    autoTilingEnabled,
+    shellProfile,
+    focusedWindow,
+    onSwitchWorkspace,
+    onToggleAutoTiling,
+    onSendHandoff,
+    handleTriggerIntent,
+    onOpenApp,
+    onClose,
+    onNotify,
+    onOpenClipboard,
+    onTileWindows,
+    onResetAllBounds,
+    onOpenShortcuts,
+    onApplyTheme,
+  ]);
 
   if (!open) return null;
 

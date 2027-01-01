@@ -54,7 +54,7 @@ export const OsSwitch: React.FC<OsSwitchProps> = ({
       className={`group relative inline-flex shrink-0 cursor-pointer items-center rounded-full border transition-[background-color,border-color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nos-primary)] disabled:cursor-not-allowed disabled:opacity-45 ${trackSize} ${
         checked
           ? 'border-transparent bg-[var(--nos-primary)] shadow-[0_0_16px_rgba(var(--nos-glow-rgb),0.32)]'
-          : 'border-[var(--nos-border-strong)] bg-white/12 hover:bg-white/18'
+          : 'border-[var(--nos-border-strong)] bg-[var(--nos-fill)] hover:bg-[var(--nos-fill-hover)]'
       }`}
     >
       <span
@@ -76,7 +76,7 @@ export const OsSwitch: React.FC<OsSwitchProps> = ({
       onClick={() => {
         if (!disabled) onChange(!checked);
       }}
-      className={`flex cursor-pointer items-center justify-between gap-3 rounded-2xl border border-[var(--nos-border)] bg-white/[0.03] px-3.5 py-3 transition-[border-color,background-color,transform] duration-150 hover:border-[var(--nos-border-strong)] hover:bg-white/[0.05] active:scale-[0.99] ${
+      className={`flex cursor-pointer items-center justify-between gap-3 rounded-2xl border border-[var(--nos-border)] bg-[var(--nos-fill)] px-3.5 py-3 transition-[border-color,background-color,transform] duration-150 hover:border-[var(--nos-border-strong)] hover:bg-[var(--nos-fill-hover)] active:scale-[0.99] ${
         disabled ? 'cursor-not-allowed opacity-55' : ''
       } ${className}`}
     >
@@ -135,8 +135,8 @@ export const OsCheckbox: React.FC<OsCheckboxProps> = ({
             : 'duration-[var(--nos-spring-ms)] ease-[var(--nos-ease)] group-active:scale-85'
         } ${
           checked || indeterminate
-            ? 'border-[var(--nos-primary)] bg-[var(--nos-primary)] text-[#06101f] shadow-sm'
-            : 'border-[var(--nos-border-strong)] bg-black/20 text-transparent group-hover:border-[var(--nos-primary)]/60'
+            ? 'border-[var(--nos-primary)] bg-[var(--nos-primary)] text-[var(--nos-primary-fg)] shadow-sm'
+            : 'border-[var(--nos-border-strong)] bg-[var(--nos-input-bg)] text-transparent group-hover:border-[var(--nos-primary)]/60'
         }`}
       >
         {indeterminate ? (
@@ -184,7 +184,7 @@ export const OsSlider: React.FC<OsSliderProps> = ({
 
   return (
     <div className={`group relative flex h-6 items-center ${disabled ? 'opacity-45' : ''} ${className}`}>
-      <div className="pointer-events-none relative h-2 w-full overflow-hidden rounded-full bg-white/12">
+      <div className="pointer-events-none relative h-2 w-full overflow-hidden rounded-full bg-[var(--nos-fill-hover)]">
         <div
           className="h-full rounded-full bg-[var(--nos-primary)] transition-[width] duration-75 ease-out"
           style={{ width: `${pct}%` }}
@@ -245,7 +245,7 @@ export function OsSegmented<T extends string>({
   return (
     <div
       role="tablist"
-      className={`relative grid rounded-xl border border-[var(--nos-border)] bg-black/20 p-1 ${className}`}
+      className={`relative grid rounded-xl border border-[var(--nos-border)] bg-[var(--nos-input-bg)] p-1 ${className}`}
       style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}
     >
       <span
@@ -271,7 +271,7 @@ export function OsSegmented<T extends string>({
             onClick={() => onChange(opt.id)}
             className={`relative z-10 whitespace-nowrap rounded-lg px-2 font-medium transition-colors duration-150 ${
               size === 'sm' ? 'py-1 text-[10px]' : 'py-1.5 text-xs'
-            } ${active ? 'text-[#06101f] font-semibold' : 'text-[var(--nos-muted)] hover:text-[var(--nos-text)]'}`}
+            } ${active ? 'text-[var(--nos-primary-fg)] font-semibold' : 'text-[var(--nos-muted)] hover:text-[var(--nos-text)]'}`}
           >
             {opt.label}
           </button>
@@ -328,11 +328,11 @@ export const ExpressiveCard: React.FC<ExpressiveCardProps> = ({
         setShift({ x: 0, y: 0 });
       }}
       style={{ transform }}
-      className={`rounded-2xl border border-[var(--nos-border)] bg-white/[0.03] ${
+      className={`rounded-2xl border border-[var(--nos-border)] bg-[var(--nos-fill)] ${
         reducedMotion
           ? 'transition-colors duration-0'
           : 'transition-[transform,scale,translate,border-color,background-color,box-shadow] duration-[var(--nos-spring-ms)] ease-[var(--nos-ease)]'
-      } hover:border-[var(--nos-border-strong)] hover:bg-white/[0.06] ${className}`}
+      } hover:border-[var(--nos-border-strong)] hover:bg-[var(--nos-fill-hover)] ${className}`}
     >
       {children}
     </div>

@@ -8,6 +8,7 @@ import {
   Play,
   Search,
   Sparkles,
+  Star,
   Trash2,
   X,
 } from 'lucide-react';
@@ -17,13 +18,20 @@ import {
   STORE_CAPABILITY_TAGS,
   STORE_CATEGORIES,
   buildAppletSearchIndex,
+  computeAppletRatingMap,
+  filterAndSortAppletsByRating,
   getStoreCapabilityCounts,
   getStoreCategoryCounts,
+  isValidStoreReview,
   searchAndFilterApplets,
   type StoreAppletManifest,
+  type StoreAppletReview,
   type StoreCategory,
+  type StoreRatingSortMode,
 } from '../lib/storeCatalog';
+import { auditWrappedPackage } from '../lib/securityScanner';
 import { vfsMoveToTrash, vfsReadJson, vfsWriteText } from '../lib/vfs';
+import { antivirusService } from '../services/antivirusService';
 import { nativeKernel } from '../services/kernel';
 import { pwaStore } from '../services/pwaStore';
 import { AppIconBadge } from '../components/AppIconBadge';
@@ -41,12 +49,24 @@ interface InstalledAppletRecord {
 }
 
 const STORE_VFS_PATH = 'home:/.nos/appstore.json';
+const REVIEWS_VFS_PATH = 'home:/.nos/appstore-reviews.json';
 
 type FilterTab = 'All' | StoreCategory;
 
 const FILTER_TABS: readonly FilterTab[] = ['All', ...STORE_CATEGORIES];
 
+const RATING_SORT_OPTIONS: ReadonlyArray<{ value: StoreRatingSortMode; label: string }> = [
+  { value: 'default', label: 'Sort: Default' },
+  { value: 'rating-desc', label: 'Highest rated' },
+  { value: 'rating-asc', label: 'Lowest rated' },
+  { value: 'most-reviewed', label: 'Most reviewed' },
+  { value: 'min-4', label: '4★ & up' },
+  { value: 'min-3', label: '3★ & up' },
+  { value: 'unrated', label: 'Unrated only' },
+];
+
 export const AppStoreApp: React.FC<AppRuntimeProps> = ({
+  user,
   settings,
   updateSettings,
   openApp,
@@ -55,25 +75,51 @@ export const AppStoreApp: React.FC<AppRuntimeProps> = ({
 }) => {
   const [tab, setTab] = useState<'applets' | 'native' | 'installed'>('applets');
   const [category, setCategory] = useState<FilterTab>('All');
+  const [ratingSort, setRatingSort] = useState<StoreRatingSortMode>('default');
   const [selectedCapabilities, setSelectedCapabilities] = useState<KernelCapability[]>([]);
   const [query, setQuery] = useState('');
   const [installed, setInstalled] = useState<InstalledAppletRecord[]>([]);
+  const [reviews, setReviews] = useState<StoreAppletReview[]>([]);
+  const [draftReviewId, setDraftReviewId] = useState<string | null>(null);
+  const [draftComment, setDraftComment] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const searchIndex = useMemo(() => buildAppletSearchIndex(STORE_APPLETS), []);
   const categoryCounts = useMemo(() => getStoreCategoryCounts(STORE_APPLETS), []);
   const capabilityCounts = useMemo(() => getStoreCapabilityCounts(STORE_APPLETS), []);
+  const ratingMap = useMemo(() => computeAppletRatingMap(reviews), [reviews]);
+  const userRatingsByApplet = useMemo(() => {
+    const out: Record<string, StoreAppletReview> = {};
+    for (const r of reviews) {
+      if (r.author === user.username) {
+        out[r.appletId] = r;
+      }
+    }
+    return out;
+  }, [reviews, user.username]);
 
   const loadInstalled = useCallback(async () => {
-    const res = await vfsReadJson<InstalledAppletRecord[]>(
-      STORE_VFS_PATH,
-      [],
-      (v): v is InstalledAppletRecord[] => Array.isArray(v)
-    );
-    setInstalled(res.data);
+    const [storeRes, reviewRes] = await Promise.all([
+      vfsReadJson<InstalledAppletRecord[]>(
+        STORE_VFS_PATH,
+        [],
+        (v): v is InstalledAppletRecord[] => Array.isArray(v)
+      ),
+      vfsReadJson<StoreAppletReview[]>(
+        REVIEWS_VFS_PATH,
+        [],
+        (v): v is StoreAppletReview[] => Array.isArray(v) && v.every(isValidStoreReview)
+      ),
+    ]);
+    setInstalled(storeRes.data);
+    setReviews(reviewRes.data);
     setLoadError(
-      res.error ? `Could not parse store index (${res.error}).` : null
+      storeRes.error
+        ? `Could not parse store index (${storeRes.error}).`
+        : reviewRes.error
+          ? `Could not parse reviews (${reviewRes.error}).`
+          : null
     );
   }, []);
 
@@ -83,15 +129,14 @@ export const AppStoreApp: React.FC<AppRuntimeProps> = ({
 
   const installedIds = useMemo(() => new Set(installed.map((i) => i.id)), [installed]);
 
-  const filteredApplets = useMemo(
-    () =>
-      searchAndFilterApplets(searchIndex, {
-        category,
-        query,
-        capabilities: selectedCapabilities,
-      }),
-    [searchIndex, category, query, selectedCapabilities]
-  );
+  const filteredApplets = useMemo(() => {
+    const matched = searchAndFilterApplets(searchIndex, {
+      category,
+      query,
+      capabilities: selectedCapabilities,
+    });
+    return filterAndSortAppletsByRating(matched, ratingMap, ratingSort);
+  }, [searchIndex, category, query, selectedCapabilities, ratingMap, ratingSort]);
 
   const filteredNativeApps = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -118,6 +163,36 @@ export const AppStoreApp: React.FC<AppRuntimeProps> = ({
   const handleInstallApplet = async (manifest: StoreAppletManifest) => {
     setBusyId(manifest.id);
     try {
+      const audit = auditWrappedPackage({
+        id: manifest.id,
+        name: manifest.name,
+        mode: 'html',
+        html: manifest.htmlContent,
+        capabilities: manifest.capabilities,
+      });
+      const decision = await antivirusService.scanIncomingPayload(
+        `${manifest.slug}.html`,
+        manifest.htmlContent,
+        'appstore',
+        'home:/Applications'
+      );
+      if (!decision.allowed) {
+        playSound('error');
+        notify(
+          `Blocked unsafe package "${manifest.name}" — moved to Quarantine Vault.`,
+          'error',
+          'security'
+        );
+        return;
+      }
+      if (audit.riskLevel === 'high') {
+        notify(
+          `Installed "${manifest.name}" with elevated permissions (${audit.highRiskCapabilities.join(', ')}).`,
+          'warning',
+          'security'
+        );
+      }
+
       const vfsPath = `home:/Applications/${manifest.slug}.html`;
       await vfsWriteText(vfsPath, manifest.htmlContent);
 
@@ -206,8 +281,34 @@ export const AppStoreApp: React.FC<AppRuntimeProps> = ({
     playSound('click');
   };
 
+  const handleSaveReview = async (appletId: string, rating: number, comment?: string) => {
+    const cleanRating = Math.max(1, Math.min(5, Math.round(rating)));
+    const existing = userRatingsByApplet[appletId];
+    const nextReview: StoreAppletReview = {
+      id: existing?.id || `rev-${appletId}-${user.username}`,
+      appletId,
+      author: user.username,
+      rating: cleanRating,
+      comment: comment !== undefined ? comment.trim().slice(0, 180) || undefined : existing?.comment,
+      updatedAt: new Date().toISOString(),
+    };
+    const nextReviews = [
+      nextReview,
+      ...reviews.filter((r) => !(r.appletId === appletId && r.author === user.username)),
+    ];
+    try {
+      await vfsWriteText(REVIEWS_VFS_PATH, JSON.stringify(nextReviews, null, 2));
+      setReviews(nextReviews);
+      playSound('click');
+      notify(`Saved ${cleanRating}★ review.`, 'success', 'appstore');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not save review.', 'error', 'appstore');
+    }
+  };
+
   const resetFilters = () => {
     setCategory('All');
+    setRatingSort('default');
     setSelectedCapabilities([]);
     setQuery('');
   };
@@ -323,11 +424,11 @@ export const AppStoreApp: React.FC<AppRuntimeProps> = ({
         </div>
       </div>
 
-      {/* Category Filter Tabs for Web Applets */}
+      {/* Category & Rating Filter Bar for Web Applets */}
       {tab === 'applets' && (
         <div
           style={{ borderColor: 'var(--nos-border)' }}
-          className="flex shrink-0 items-center justify-between gap-2 border-b bg-black/5 px-3.5 py-2 dark:bg-black/15"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-black/5 px-3.5 py-2 dark:bg-black/15"
         >
           <div
             className="flex items-center gap-1.5 overflow-x-auto"
@@ -354,9 +455,26 @@ export const AppStoreApp: React.FC<AppRuntimeProps> = ({
               );
             })}
           </div>
-          <span className="hidden sm:inline shrink-0 font-mono-tabular text-[11px] text-[var(--nos-muted)]">
-            {filteredApplets.length} result{filteredApplets.length === 1 ? '' : 's'}
-          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            <select
+              aria-label="Filter and sort applets by user rating"
+              value={ratingSort}
+              onChange={(e) => {
+                setRatingSort(e.target.value as StoreRatingSortMode);
+                playSound('click');
+              }}
+              className="nos-input py-1 pl-2.5 pr-7 text-[11px] font-medium"
+            >
+              {RATING_SORT_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <span className="hidden sm:inline shrink-0 font-mono-tabular text-[11px] text-[var(--nos-muted)]">
+              {filteredApplets.length} result{filteredApplets.length === 1 ? '' : 's'}
+            </span>
+          </div>
         </div>
       )}
 
@@ -387,6 +505,9 @@ export const AppStoreApp: React.FC<AppRuntimeProps> = ({
                   const isInst = installedIds.has(item.id);
                   const rec = installed.find((r) => r.id === item.id);
                   const busy = busyId === item.id;
+                  const summary = ratingMap[item.id];
+                  const myReview = userRatingsByApplet[item.id];
+                  const isEditingReview = draftReviewId === item.id;
                   return (
                     <ExpressiveCard
                       key={item.id}
@@ -409,10 +530,10 @@ export const AppStoreApp: React.FC<AppRuntimeProps> = ({
                           <div className="mt-0.5 line-clamp-2 text-[11px] text-[var(--nos-muted)]">{item.tagline}</div>
                           <div className="mt-1.5 flex flex-wrap items-center gap-1.5 font-mono-tabular text-[10px] text-[var(--nos-muted)]">
                             <span
-                              className={`inline-flex items-center rounded-md border border-[var(--nos-border)] bg-white/[0.04] px-1.5 py-0.5 font-semibold tracking-tight text-[var(--nos-text)]/85 group-hover:border-[var(--nos-primary)]/45 group-hover:bg-[var(--nos-primary)]/12 group-hover:text-[var(--nos-primary)] ${
+                              className={`inline-flex items-center rounded-md border border-[var(--nos-border)] bg-white/[0.045] px-2 py-0.5 font-semibold tracking-tight text-[var(--nos-text)]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] group-hover:border-[var(--nos-primary)]/55 group-hover:bg-[var(--nos-primary)]/14 group-hover:text-[var(--nos-primary)] ${
                                 settings.reducedMotion
                                   ? 'transition-colors duration-0'
-                                  : 'transition-[transform,box-shadow,border-color,background-color,color] duration-[var(--nos-spring-ms)] ease-[var(--nos-ease)] group-hover:scale-[1.05] group-hover:shadow-[0_0_12px_rgba(var(--nos-glow-rgb),0.28)] hover:scale-[1.09] hover:shadow-[0_0_16px_rgba(var(--nos-glow-rgb),0.42)]'
+                                  : 'will-change-transform origin-center transition-[transform,box-shadow,border-color,background-color,color] duration-[280ms] ease-[var(--nos-ease)] group-hover:scale-[1.06] group-hover:-translate-y-[0.5px] group-hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_0_14px_rgba(var(--nos-glow-rgb),0.34),0_2px_6px_rgba(var(--nos-glow-rgb),0.2)] hover:!scale-[1.11] hover:!-translate-y-[1px] hover:!shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_0_20px_rgba(var(--nos-glow-rgb),0.52),0_4px_10px_rgba(var(--nos-glow-rgb),0.26)]'
                               }`}
                             >
                               {item.category}
@@ -421,6 +542,82 @@ export const AppStoreApp: React.FC<AppRuntimeProps> = ({
                               v{item.version} · {item.sizeLabel} · {item.capabilities.join(' · ')}
                             </span>
                           </div>
+
+                          {/* Real user review & rating bar */}
+                          <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
+                            <div className="flex items-center gap-0.5" role="group" aria-label={`Rate ${item.name}`}>
+                              {[1, 2, 3, 4, 5].map((star) => {
+                                const filled = (myReview?.rating ?? Math.round(summary?.average ?? 0)) >= star;
+                                return (
+                                  <button
+                                    key={star}
+                                    type="button"
+                                    aria-label={`Rate ${item.name} ${star} star${star === 1 ? '' : 's'}`}
+                                    aria-pressed={myReview?.rating === star}
+                                    onClick={() => void handleSaveReview(item.id, star)}
+                                    className="rounded p-0.5 transition-transform duration-150 hover:scale-115 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--nos-primary)]"
+                                  >
+                                    <Star
+                                      className={`h-3 w-3 ${
+                                        filled
+                                          ? 'fill-amber-400 text-amber-400'
+                                          : 'text-[var(--nos-muted)]/60 hover:text-amber-300'
+                                      }`}
+                                    />
+                                  </button>
+                                );
+                              })}
+                              <span className="ml-1 font-mono-tabular text-[10px] text-[var(--nos-muted)]">
+                                {summary ? `${summary.average.toFixed(1)} (${summary.count})` : 'Unrated'}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isEditingReview) {
+                                  setDraftReviewId(null);
+                                  setDraftComment('');
+                                } else {
+                                  setDraftReviewId(item.id);
+                                  setDraftComment(myReview?.comment || '');
+                                }
+                              }}
+                              className="text-[10px] font-medium text-[var(--nos-muted)] hover:text-[var(--nos-primary)] hover:underline"
+                            >
+                              {isEditingReview ? 'Cancel' : myReview?.comment ? 'Edit note' : 'Add note'}
+                            </button>
+                          </div>
+
+                          {!isEditingReview && summary?.latestComment && (
+                            <p className="mt-1 truncate text-[10px] italic text-[var(--nos-muted)]/90">
+                              &ldquo;{summary.latestComment}&rdquo;
+                            </p>
+                          )}
+
+                          {isEditingReview && (
+                            <form
+                              className="mt-1.5 flex items-center gap-1"
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                void handleSaveReview(item.id, myReview?.rating ?? 5, draftComment);
+                                setDraftReviewId(null);
+                                setDraftComment('');
+                              }}
+                            >
+                              <input
+                                type="text"
+                                value={draftComment}
+                                onChange={(e) => setDraftComment(e.target.value)}
+                                maxLength={180}
+                                placeholder="Short review note…"
+                                aria-label={`Review note for ${item.name}`}
+                                className="nos-input min-w-0 flex-1 py-0.5 px-2 text-[10px]"
+                              />
+                              <button type="submit" className="nos-btn nos-btn-primary shrink-0 py-0.5 px-2 text-[10px]">
+                                Save
+                              </button>
+                            </form>
+                          )}
                         </div>
                       </div>
 

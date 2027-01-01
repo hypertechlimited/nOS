@@ -120,6 +120,9 @@ export function isPrivateOrReservedIp(rawIp: string): boolean {
   if (/^f[cd][0-9a-f]{2}:/.test(ip) || /^f[cd][0-9a-f]{0,2}$/.test(ip)) return true; // fc00::/7 ULA
   if (/^fe[89ab][0-9a-f]:/.test(ip)) return true; // fe80::/10 link-local
   if (/^ff[0-9a-f]{2}:/.test(ip)) return true; // ff00::/8 multicast
+  if (ip.startsWith('64:ff9b:')) return true; // 64:ff9b::/96 NAT64
+  if (ip.startsWith('100::')) return true; // 100::/64 discard prefix
+  if (ip.startsWith('2001:db8:')) return true; // 2001:db8::/32 documentation
   return false;
 }
 
@@ -282,10 +285,11 @@ export async function proxyExternalRequest(input: ExternalProxyRequest): Promise
     }
   }
 
-  const timeoutMs = Math.max(
-    MIN_TIMEOUT_MS,
-    Math.min(MAX_TIMEOUT_MS, Number(input.timeoutMs) || DEFAULT_TIMEOUT_MS)
-  );
+  const rawTimeout = Number(input.timeoutMs);
+  const timeoutMs = Number.isFinite(rawTimeout)
+    ? Math.max(MIN_TIMEOUT_MS, Math.min(MAX_TIMEOUT_MS, rawTimeout))
+    : DEFAULT_TIMEOUT_MS;
+  let activeHeaders: Record<string, string> = { ...reqHeaders };
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
     const host = currentUrl.hostname.toLowerCase().replace(/^\[|\]$/g, '');
@@ -293,7 +297,7 @@ export async function proxyExternalRequest(input: ExternalProxyRequest): Promise
 
     const res = await fetch(currentUrl.toString(), {
       method: hop > 0 && resNeedsGet(method) ? 'GET' : method,
-      headers: reqHeaders,
+      headers: activeHeaders,
       body: hop === 0 ? bodyStr : undefined,
       redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
@@ -306,7 +310,12 @@ export async function proxyExternalRequest(input: ExternalProxyRequest): Promise
         throw new Error('Too many HTTP redirects.');
       }
       const nextUrl = new URL(location, currentUrl);
-      currentUrl = validateExternalUrl(nextUrl.toString());
+      const validatedNext = validateExternalUrl(nextUrl.toString());
+      if (validatedNext.origin !== currentUrl.origin) {
+        // Drop caller-supplied custom headers when redirecting to a different origin
+        activeHeaders = { Accept: activeHeaders['Accept'] || activeHeaders['accept'] || 'application/json, text/plain, */*' };
+      }
+      currentUrl = validatedNext;
       continue;
     }
 

@@ -472,8 +472,8 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = ({
               }}
               className={`flex h-7 items-center whitespace-nowrap rounded-lg px-2 text-[11px] font-medium transition-colors duration-150 ${
                 isOpen
-                  ? 'bg-white/16 text-[var(--nos-text)]'
-                  : 'text-[var(--nos-muted)] hover:bg-white/10 hover:text-[var(--nos-text)]'
+                  ? 'bg-[var(--nos-fill-active)] text-[var(--nos-text)]'
+                  : 'text-[var(--nos-muted)] hover:bg-[var(--nos-fill-hover)] hover:text-[var(--nos-text)]'
               }`}
             >
               {menu.label}
@@ -516,7 +516,7 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = ({
                         }}
                         className={`flex w-full items-center justify-between gap-4 rounded-lg px-2.5 py-1.5 text-left transition-colors duration-100 disabled:cursor-not-allowed disabled:opacity-40 ${
                           item.danger
-                            ? 'text-red-400 hover:bg-red-500/15'
+                            ? 'text-[var(--nos-text-danger)] hover:bg-red-500/15'
                             : 'text-[var(--nos-text)] hover:bg-[var(--nos-primary)]/20'
                         }`}
                       >

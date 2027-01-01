@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   Cpu,
+  Download,
   Focus,
   Layers,
   Maximize2,
@@ -26,6 +27,7 @@ import { apiFetch, formatBytes } from '../lib/api';
 import { platformHal } from '../services/hal';
 import { nativeKernel } from '../services/kernel';
 import { KernelInspectorPanel } from './KernelInspectorPanel';
+import { BootableReadinessPanel } from './BootableReadinessPanel';
 import type {
   AppRuntimeProps,
   HalCapabilitiesSnapshot,
@@ -35,7 +37,8 @@ import type {
 } from '../types/os';
 
 type SortKey = 'zIndex' | 'title' | 'uptime' | 'status';
-type TaskTab = 'processes' | 'services' | 'kernel' | 'hal';
+type StatusFilter = 'all' | 'active' | 'minimized' | 'errors';
+type TaskTab = 'processes' | 'services' | 'kernel' | 'hal' | 'bootable';
 
 interface PerfMemory {
   usedJSHeapSize: number;
@@ -96,12 +99,14 @@ const SparkTooltip: React.FC<{
 
 export const TaskManagerApp: React.FC<AppRuntimeProps> = ({
   args,
+  settings,
   openApp,
   notify,
   windowManager,
 }) => {
   const [tab, setTab] = useState<TaskTab>((args?.tab as TaskTab) || 'processes');
   const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [sortBy, setSortBy] = useState<SortKey>('zIndex');
   const [now, setNow] = useState(() => Date.now());
   const [heap, setHeap] = useState<PerfMemory | null>(() => readHeapMemory());
@@ -187,6 +192,12 @@ export const TaskManagerApp: React.FC<AppRuntimeProps> = ({
     if (!wm) return [];
     const q = query.trim().toLowerCase();
     const list = wm.windows.filter((w) => {
+      if (statusFilter === 'active' && w.minimized) return false;
+      if (statusFilter === 'minimized' && !w.minimized) return false;
+      if (statusFilter === 'errors') {
+        const h = wm.healthMap[w.id]?.status;
+        if (h !== 'crashed' && h !== 'unresponsive') return false;
+      }
       if (!q) return true;
       return (
         w.title.toLowerCase().includes(q) ||
@@ -210,7 +221,37 @@ export const TaskManagerApp: React.FC<AppRuntimeProps> = ({
       if (sortBy === 'status') return rankStatus(a) - rankStatus(b);
       return b.zIndex - a.zIndex;
     });
-  }, [wm, query, sortBy]);
+  }, [wm, query, sortBy, statusFilter]);
+
+  const handleExportSnapshot = () => {
+    if (!wm) return;
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      workspaceSize: wm.workspaceSize,
+      windows: wm.windows.map((w) => ({
+        id: w.id,
+        appId: w.appId,
+        title: w.title,
+        minimized: w.minimized,
+        maximized: w.maximized,
+        zIndex: w.zIndex,
+        health: wm.healthMap[w.id]?.status || 'nominal',
+      })),
+      services,
+      serverMetrics: serverMetrics?.current || null,
+      jsHeapBytes: heap?.usedJSHeapSize || null,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `nos-telemetry-${Date.now()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    notify('Exported system process & telemetry snapshot.', 'success', 'taskmgr');
+  };
 
   if (!wm) {
     return (
@@ -261,10 +302,27 @@ export const TaskManagerApp: React.FC<AppRuntimeProps> = ({
             <Cpu className="h-3.5 w-3.5" />
             HAL &amp; Hardware
           </button>
+          <button
+            type="button"
+            onClick={() => setTab('bootable')}
+            className={`nos-btn py-1 px-2.5 text-[11px] ${tab === 'bootable' ? 'nos-btn-primary' : ''}`}
+          >
+            <Activity className="h-3.5 w-3.5" />
+            Bottlenecks &amp; Bootable
+          </button>
         </div>
 
         {tab === 'processes' && (
           <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleExportSnapshot}
+              className="nos-btn py-1 px-2.5 text-[11px]"
+              title="Download JSON snapshot of active processes, daemons, and telemetry"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Export JSON
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -435,6 +493,17 @@ export const TaskManagerApp: React.FC<AppRuntimeProps> = ({
                 className="nos-input py-1.5 pl-8 text-xs"
               />
             </div>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+              aria-label="Filter process status"
+              className="nos-input w-auto py-1.5 text-xs"
+            >
+              <option value="all">Status: All</option>
+              <option value="active">Status: Active</option>
+              <option value="minimized">Status: Minimized</option>
+              <option value="errors">Status: Errors ({crashedCount})</option>
+            </select>
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SortKey)}
@@ -657,9 +726,13 @@ export const TaskManagerApp: React.FC<AppRuntimeProps> = ({
                   type="button"
                   onClick={async () => {
                     const next = !halSnap.wakeLockActive;
-                    await platformHal.power.setWakeLock(next);
-                    await probeHal();
-                    notify(next ? 'Screen Wake Lock engaged.' : 'Screen Wake Lock released.', 'info');
+                    try {
+                      await platformHal.power.setWakeLock(next);
+                      await probeHal();
+                      notify(next ? 'Screen Wake Lock engaged.' : 'Screen Wake Lock released.', 'info');
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Unable to toggle Screen Wake Lock.', 'warning');
+                    }
                   }}
                   className={`nos-btn py-1.5 text-[11px] ${halSnap.wakeLockActive ? 'nos-btn-primary' : ''}`}
                 >
@@ -710,6 +783,13 @@ export const TaskManagerApp: React.FC<AppRuntimeProps> = ({
 
       {tab === 'kernel' && (
         <KernelInspectorPanel notify={(msg, tone) => notify(msg, tone, 'taskmgr')} />
+      )}
+
+      {tab === 'bootable' && (
+        <BootableReadinessPanel
+          settings={settings}
+          notify={(msg, tone) => notify(msg, tone, 'taskmgr')}
+        />
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--nos-border)] px-4 py-1.5 text-[10px] text-[var(--nos-muted)] font-mono-tabular">

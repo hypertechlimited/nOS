@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRightLeft,
   ArrowUp,
+  Archive,
   ChevronRight,
   ClipboardPaste,
   Copy,
@@ -23,6 +24,8 @@ import {
   Save,
   Scissors,
   Search,
+  ShieldAlert,
+  ShieldCheck,
   Trash2,
   Upload,
   X,
@@ -32,6 +35,8 @@ import { QuickLookModal } from '../components/QuickLookModal';
 import { OsCheckbox } from '../components/ui/ExpressiveControls';
 import { formatBytes } from '../lib/api';
 import { findAppForFile } from '../lib/apps';
+import type { ContentScanResult } from '../lib/securityScanner';
+import { antivirusService } from '../services/antivirusService';
 import { clipboardService } from '../services/clipboardService';
 import type { ConflictPolicy } from '../lib/syncLogic';
 import {
@@ -111,6 +116,13 @@ export const FilesApp: React.FC<AppRuntimeProps> = ({
 
   const [editing, setEditing] = useState<{ path: string; content: string; saving: boolean } | null>(null);
   const [quickLookPath, setQuickLookPath] = useState<string | null>(null);
+  const [scanResult, setScanResult] = useState<{
+    path: string;
+    name: string;
+    sha256: string;
+    size: number;
+    scan: ContentScanResult;
+  } | null>(null);
   const [promptConfig, setPromptConfig] = useState<OsPromptConfig | null>(null);
   const [confirmConfig, setConfirmConfig] = useState<OsConfirmConfig | null>(null);
 
@@ -281,6 +293,7 @@ export const FilesApp: React.FC<AppRuntimeProps> = ({
     const arr = Array.from(files);
     if (arr.length === 0) return;
     let okCount = 0;
+    let blockedCount = 0;
     for (const file of arr) {
       if (file.size > 12 * 1024 * 1024) {
         notify(`Skipped "${file.name}" (exceeds 12 MB limit).`, 'warning');
@@ -288,15 +301,44 @@ export const FilesApp: React.FC<AppRuntimeProps> = ({
       }
       try {
         const buf = await file.arrayBuffer();
+        const decision = await antivirusService.scanIncomingPayload(file.name, buf, 'upload', cwd);
+        if (!decision.allowed) {
+          blockedCount += 1;
+          setScanResult({
+            path: decision.quarantined?.vaultPath || joinVfsPath(cwd, file.name),
+            name: file.name,
+            sha256: decision.sha256,
+            size: decision.size,
+            scan: decision.scan,
+          });
+          notify(
+            `File Shield quarantined "${file.name}" (${decision.scan.riskLevel.toUpperCase()}).`,
+            'error',
+            'security'
+          );
+          continue;
+        }
         await vfsWriteBuffer(joinVfsPath(cwd, file.name), buf);
         okCount += 1;
+        if (decision.warned) {
+          setScanResult({
+            path: joinVfsPath(cwd, file.name),
+            name: file.name,
+            sha256: decision.sha256,
+            size: decision.size,
+            scan: decision.scan,
+          });
+          notify(`"${file.name}" uploaded with low/medium heuristic warning.`, 'warning', 'security');
+        }
       } catch (err) {
         notify(err instanceof Error ? err.message : `Upload failed for ${file.name}.`, 'error');
       }
     }
-    if (okCount > 0) {
+    if (blockedCount > 0 && okCount === 0) {
+      playSound('error');
+    } else if (okCount > 0) {
       playSound('sync');
-      notify(`Uploaded ${okCount} file(s) to ${cwd}`, 'success');
+      notify(`Uploaded ${okCount} verified file(s) to ${cwd}`, 'success');
       refresh(cwd, false, query, deepSearch);
     }
   };
@@ -342,6 +384,29 @@ export const FilesApp: React.FC<AppRuntimeProps> = ({
       setEditing({ path: entry.path, content, saving: false });
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Cannot open file as text.', 'error', 'files');
+    }
+  };
+
+  const handleScanEntry = async (entry: VfsEntry) => {
+    if (entry.isDirectory) return;
+    try {
+      const res = await antivirusService.scanVfsFile(entry.path);
+      setScanResult({
+        path: entry.path,
+        name: entry.name,
+        sha256: res.sha256,
+        size: res.size,
+        scan: res.scan,
+      });
+      if (res.scan.clean) {
+        playSound('sync');
+        notify(`"${entry.name}" verified clean (SHA-256 ${res.sha256.slice(0, 10)}…).`, 'success', 'files');
+      } else {
+        playSound('error');
+        notify(`"${entry.name}" flagged (${res.scan.findings.length} finding(s)).`, 'warning', 'files');
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Unable to scan file.', 'error', 'files');
     }
   };
 
@@ -936,6 +1001,74 @@ export const FilesApp: React.FC<AppRuntimeProps> = ({
           </div>
         )}
 
+        {/* Inline Antivirus Scan Result Banner */}
+        {scanResult && !trashView && (
+          <div
+            className={`flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 text-[11px] ${
+              scanResult.scan.clean
+                ? 'border-emerald-500/35 bg-emerald-500/10 text-[var(--nos-text-success)]'
+                : 'border-red-500/40 bg-red-500/12 text-[var(--nos-text-danger)]'
+            }`}
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              {scanResult.scan.clean ? (
+                <ShieldCheck className="h-4 w-4 shrink-0" />
+              ) : (
+                <ShieldAlert className="h-4 w-4 shrink-0" />
+              )}
+              <div className="min-w-0">
+                <span className="font-semibold text-[var(--nos-text)]">{scanResult.name}</span>{' '}
+                <span>
+                  {scanResult.scan.clean
+                    ? 'verified clean'
+                    : scanResult.path.startsWith('home:/.nos/antivirus/vault/')
+                      ? `auto-quarantined (${scanResult.scan.riskLevel.toUpperCase()}): ${scanResult.scan.findings[0]?.title}`
+                      : `flagged (${scanResult.scan.riskLevel.toUpperCase()}): ${scanResult.scan.findings[0]?.title}`}
+                </span>
+                <span className="font-mono-tabular ml-2 text-[10px] text-[var(--nos-muted)]">
+                  SHA-256 {scanResult.sha256.slice(0, 14)}…
+                </span>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {!scanResult.scan.clean && !scanResult.path.startsWith('home:/.nos/antivirus/vault/') && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await antivirusService.quarantineVfsFile(scanResult.path, scanResult.scan.findings);
+                      playSound('trash');
+                      notify(`Quarantined "${scanResult.name}".`, 'success', 'files');
+                      setScanResult(null);
+                      refresh(cwd, trashView, query, deepSearch);
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Quarantine failed.', 'error', 'files');
+                    }
+                  }}
+                  className="nos-btn nos-btn-danger py-0.5 px-2 text-[10.5px]"
+                >
+                  <Archive className="h-3 w-3" /> Quarantine
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => openApp('security', { tab: 'antivirus' })}
+                className="nos-btn py-0.5 px-2 text-[10.5px]"
+              >
+                Security Guard
+              </button>
+              <button
+                type="button"
+                onClick={() => setScanResult(null)}
+                className="p-0.5 text-[var(--nos-muted)] hover:text-[var(--nos-text)]"
+                aria-label="Dismiss scan result"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Directory or Trash Body */}
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
           {trashView ? (
@@ -1138,6 +1271,14 @@ export const FilesApp: React.FC<AppRuntimeProps> = ({
               </button>
               {!selectedEntry.isDirectory && (
                 <>
+                  <button
+                    type="button"
+                    onClick={() => void handleScanEntry(selectedEntry)}
+                    className="nos-btn py-1 px-2 text-xs"
+                    title="Scan file signatures & SHA-256"
+                  >
+                    <ShieldCheck className="h-3 w-3 text-[var(--nos-text-success)]" /> Scan
+                  </button>
                   <button type="button" onClick={() => handleQuickEdit(selectedEntry)} className="nos-btn py-1 px-2 text-xs">
                     <Edit3 className="h-3 w-3" /> Edit
                   </button>

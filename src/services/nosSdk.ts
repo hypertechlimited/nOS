@@ -1,25 +1,43 @@
 import type { KernelCapability } from '../types/os';
 import { nativeKernel } from './kernel';
 import { platformHal } from './hal';
+import { privacyMonitor } from './privacyMonitor';
 import { getNetworkSnapshot } from '../lib/nativeDevices';
 import { vfsReadText, vfsWriteText } from '../lib/vfs';
+import { MCP_TOOL_SPECS } from './mcpTools';
+import {
+  NOS_RPC_METHOD_MAP,
+  NOS_RPC_VERSION,
+  NOS_SDK_VERSION,
+  normalizeIncomingBridgeMessage,
+  type NosLaunchIntent,
+  type NosRiskLevel,
+} from '../sdk/index';
+import { generateNosCompatScript } from '../sdk/compat';
 
-export const NOS_SDK_VERSION = '2.0.0';
+export { NOS_SDK_VERSION, NOS_RPC_VERSION };
 
 export interface NosSdkBridgeRequest {
-  __nosSdk: true;
+  __nosSdk?: true;
+  jsonrpc?: '2.0';
+  type?: 'nos-plugin-rpc';
   id: string;
   method: string;
   params?: Record<string, unknown>;
+  nonce?: string;
 }
 
 export interface NosSdkBridgeResponse {
   __nosSdkReply: true;
+  jsonrpc?: '2.0';
+  type?: 'nos-plugin-reply';
   id: string;
   ok: boolean;
   result?: unknown;
   error?: string;
 }
+
+export type ConsentDecision = 'once' | 'always' | 'deny';
 
 export interface NosSdkHostContext {
   appId: string;
@@ -27,8 +45,20 @@ export interface NosSdkHostContext {
   theme: string;
   scheme: 'light' | 'dark';
   capabilities: KernelCapability[];
+  expectedNonce?: string;
+  pendingIntent?: NosLaunchIntent | null;
   notify?: (message: string, level?: 'info' | 'success' | 'warning' | 'error') => void;
   setTitle?: (title: string) => void;
+  setBadge?: (count: number | null) => void;
+  openApp?: (appId: string, args?: Record<string, unknown>) => void;
+  onRequestConsent?: (req: {
+    appId: string;
+    appName: string;
+    capability: KernelCapability;
+    method: string;
+    risk: NosRiskLevel;
+    detail?: string;
+  }) => Promise<ConsentDecision>;
   onLog?: (entry: { dir: 'in' | 'out' | 'err'; method: string; detail: string }) => void;
 }
 
@@ -38,63 +68,150 @@ function getAppStorageKey(appId: string, key: string): string {
   return `${APP_STORAGE_PREFIX}${appId.replace(/[^a-z0-9_-]/gi, '_')}.${key}`;
 }
 
-const METHOD_CAPABILITY: Record<string, KernelCapability | null> = {
-  'theme.get': null,
-  'window.setTitle': null,
-  'notify.send': 'notify',
-  'clipboard.write': 'clipboard',
-  'storage.get': 'storage',
-  'storage.set': 'storage',
-  'storage.remove': 'storage',
-  'storage.keys': 'storage',
-  'fs.readText': 'vfs:read',
-  'fs.writeText': 'vfs:write',
-  'ipc.send': 'ipc:send',
-  'kernel.status': 'kernel:read',
-  'net.fetch': 'network',
-  'net.status': 'network',
-  'kore.net.fetch': 'network',
-  'kore.net.status': 'network',
-  'location.current': 'location',
-  'kore.location.current': 'location',
-};
+export function createBridgeNonce(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `nonce-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
 
 /**
- * Generates the standalone client SDK (`nos-sdk.js`) that can be embedded
- * inside any wrapped PWA or Dev Studio project to talk to the nOS host shell.
+ * Generates the standalone client SDK (`nos-sdk.js`) embedded inside wrapped PWAs
+ * or Dev Studio bundles. Uses MessageChannel when provided by the host shell,
+ * includes a session nonce, and transparently falls back to browser APIs outside nOS.
  */
-export function generateNosSdkClientScript(appId = 'sandbox-app'): string {
-  return `/* nOS Native SDK v${NOS_SDK_VERSION} */
+export function generateNosSdkClientScript(
+  appId = 'sandbox-app',
+  options?: { nonce?: string; includeCompat?: boolean }
+): string {
+  const nonceLiteral = JSON.stringify(options?.nonce || '');
+  const compatChunk = options?.includeCompat ? `\n${generateNosCompatScript()}` : '';
+  return `/* nOS Native SDK v${NOS_SDK_VERSION} (Unified JSON-RPC ${NOS_RPC_VERSION} + Web Fallback) */
 (function (global) {
   var pending = new Map();
   var seq = 0;
   var themeListeners = new Set();
+  var intentListeners = new Set();
+  var port = null;
+  var nonce = ${nonceLiteral} || global.__NOS_HOST_NONCE__ || '';
+  var isHosted = Boolean((global.parent && global.parent !== global) || port);
+  var fallbackPrefix = 'nos.web.' + ${JSON.stringify(appId)}.replace(/[^a-z0-9_-]/gi, '_') + '.';
+
+  function sendEnvelope(payload) {
+    if (port) {
+      port.postMessage(payload);
+      return true;
+    }
+    if (global.parent && global.parent !== global) {
+      global.parent.postMessage(payload, '*');
+      return true;
+    }
+    return false;
+  }
+
+  function webFallback(method, params) {
+    var p = params || {};
+    switch (method) {
+      case 'sdk.handshake':
+        return Promise.resolve({ version: '${NOS_SDK_VERSION}', protocol: '${NOS_RPC_VERSION}', runtime: 'web', ok: true });
+      case 'theme.get': {
+        var isLight = global.matchMedia && global.matchMedia('(prefers-color-scheme: light)').matches;
+        return Promise.resolve({ theme: isLight ? 'paper' : 'liquid', scheme: isLight ? 'light' : 'dark' });
+      }
+      case 'window.setTitle':
+        if (global.document) global.document.title = String(p.title || '');
+        return Promise.resolve({ ok: true });
+      case 'window.setBadge':
+        return Promise.resolve({ ok: true });
+      case 'notify.send':
+        if (typeof global.Notification !== 'undefined' && global.Notification.permission === 'granted') {
+          try { new global.Notification(${JSON.stringify(appId)}, { body: String(p.message || '') }); } catch (e) {}
+          return Promise.resolve({ delivered: true });
+        }
+        console.info('[nOS web notify]', p.message || '');
+        return Promise.resolve({ delivered: false });
+      case 'storage.get':
+        try {
+          var raw = global.localStorage.getItem(fallbackPrefix + String(p.key || ''));
+          return Promise.resolve(raw === null ? null : JSON.parse(raw));
+        } catch (e) { return Promise.resolve(null); }
+      case 'storage.set':
+        try { global.localStorage.setItem(fallbackPrefix + String(p.key || ''), JSON.stringify(p.value === undefined ? null : p.value)); } catch (e) {}
+        return Promise.resolve({ saved: true });
+      case 'storage.remove':
+        try { global.localStorage.removeItem(fallbackPrefix + String(p.key || '')); } catch (e) {}
+        return Promise.resolve({ removed: true });
+      case 'storage.keys':
+        var keys = [];
+        try {
+          for (var i = 0; i < global.localStorage.length; i++) {
+            var k = global.localStorage.key(i);
+            if (k && k.indexOf(fallbackPrefix) === 0) keys.push(k.slice(fallbackPrefix.length));
+          }
+        } catch (e) {}
+        return Promise.resolve(keys);
+      case 'clipboard.write':
+        if (global.navigator && global.navigator.clipboard && global.navigator.clipboard.writeText) {
+          return global.navigator.clipboard.writeText(String(p.text || '')).then(function () { return { copied: true, length: String(p.text || '').length }; });
+        }
+        return Promise.resolve({ copied: false, length: 0 });
+      case 'net.status':
+      case 'kore.net.status':
+        return Promise.resolve({ online: global.navigator ? global.navigator.onLine : true });
+      case 'intents.getPending':
+        return Promise.resolve(null);
+      case 'tools.list':
+        return Promise.resolve([]);
+      default:
+        return Promise.reject(new Error('nOS host shell not detected for ' + method));
+    }
+  }
 
   function call(method, params) {
+    if (!isHosted && !port) {
+      return webFallback(method, params);
+    }
     return new Promise(function (resolve, reject) {
-      if (!global.parent || global.parent === global) {
-        return reject(new Error('nOS host shell not detected'));
-      }
       var id = 'req-' + (++seq) + '-' + Date.now();
-      var timeoutMs = Math.max(8000, Math.min(25000, Number((params && params.timeoutMs) || 0) + 4000));
+      var timeoutMs = Math.max(10000, Math.min(30000, Number((params && params.timeoutMs) || 0) + 6000));
       var timer = setTimeout(function () {
         pending.delete(id);
         reject(new Error('nOS SDK timeout: ' + method));
       }, timeoutMs);
       pending.set(id, { resolve: resolve, reject: reject, timer: timer });
-      global.parent.postMessage({ __nosSdk: true, id: id, method: method, params: params || {} }, '*');
+      var ok = sendEnvelope({
+        jsonrpc: '${NOS_RPC_VERSION}',
+        __nosSdk: true,
+        id: id,
+        method: method,
+        params: params || {},
+        nonce: nonce || undefined
+      });
+      if (!ok) {
+        clearTimeout(timer);
+        pending.delete(id);
+        webFallback(method, params).then(resolve, reject);
+      }
     });
   }
 
-  global.addEventListener('message', function (ev) {
+  function onMessage(ev) {
     var msg = ev.data;
     if (!msg || typeof msg !== 'object') return;
-    if (msg.__nosSdkReply && msg.id && pending.has(msg.id)) {
-      var p = pending.get(msg.id);
+    if (msg.__nosPortInit && ev.ports && ev.ports[0]) {
+      port = ev.ports[0];
+      isHosted = true;
+      if (msg.nonce) nonce = String(msg.nonce);
+      port.onmessage = onMessage;
+      return;
+    }
+    if ((msg.__nosSdkReply || msg.jsonrpc === '2.0') && msg.id && pending.has(String(msg.id))) {
+      var p = pending.get(String(msg.id));
       clearTimeout(p.timer);
-      pending.delete(msg.id);
-      if (msg.ok) p.resolve(msg.result);
-      else p.reject(new Error(msg.error || 'nOS SDK error'));
+      pending.delete(String(msg.id));
+      if (msg.error) p.reject(new Error(typeof msg.error === 'string' ? msg.error : (msg.error.message || 'nOS SDK error')));
+      else if (msg.ok === false) p.reject(new Error('nOS SDK error'));
+      else p.resolve(msg.result);
     }
     if (msg.__nosThemeSync) {
       document.documentElement.dataset.theme = msg.theme || 'liquid';
@@ -102,7 +219,12 @@ export function generateNosSdkClientScript(appId = 'sandbox-app'): string {
       document.documentElement.classList.toggle('dark', msg.scheme === 'dark');
       themeListeners.forEach(function (fn) { try { fn(msg); } catch (e) {} });
     }
-  });
+    if (msg.__nosIntent && msg.intent) {
+      intentListeners.forEach(function (fn) { try { fn(msg.intent); } catch (e) {} });
+    }
+  }
+
+  global.addEventListener('message', onMessage);
 
   var netModule = {
     fetch: function (url, opts) {
@@ -150,21 +272,36 @@ export function generateNosSdkClientScript(appId = 'sandbox-app'): string {
     status: function () { return call('kernel.status'); }
   };
 
+  var intentsModule = {
+    getPending: function () { return call('intents.getPending'); },
+    openApp: function (targetAppId, args) { return call('intents.openUrl', { appId: String(targetAppId || ''), args: args || {} }); },
+    onOpen: function (fn) { intentListeners.add(fn); return function () { intentListeners.delete(fn); }; }
+  };
+
+  var toolsModule = {
+    list: function () { return call('tools.list'); }
+  };
+
   global.nOS = {
     version: '${NOS_SDK_VERSION}',
+    protocol: '${NOS_RPC_VERSION}',
     appId: ${JSON.stringify(appId)},
+    runtime: isHosted ? 'nos-host' : 'web',
+    handshake: function () { return call('sdk.handshake'); },
     theme: {
       get: function () { return call('theme.get'); },
       onChange: function (fn) { themeListeners.add(fn); return function () { themeListeners.delete(fn); }; }
     },
     window: {
-      setTitle: function (title) { return call('window.setTitle', { title: String(title || '') }); }
+      setTitle: function (title) { return call('window.setTitle', { title: String(title || '') }); },
+      setBadge: function (count) { return call('window.setBadge', { count: count === null ? null : Number(count || 0) }); }
     },
     notify: function (message, level) {
       return call('notify.send', { message: String(message || ''), level: level || 'info' });
     },
     clipboard: {
-      writeText: function (text) { return call('clipboard.write', { text: String(text || '') }); }
+      writeText: function (text) { return call('clipboard.write', { text: String(text || '') }); },
+      readText: function () { return call('clipboard.read'); }
     },
     storage: storageModule,
     fs: fsModule,
@@ -172,6 +309,8 @@ export function generateNosSdkClientScript(appId = 'sandbox-app'): string {
     kernel: kernelModule,
     net: netModule,
     location: locationModule,
+    intents: intentsModule,
+    tools: toolsModule,
     kore: {
       net: netModule,
       location: locationModule,
@@ -181,7 +320,7 @@ export function generateNosSdkClientScript(appId = 'sandbox-app'): string {
       kernel: kernelModule
     }
   };
-})(window);`;
+})(window);${compatChunk}`;
 }
 
 /**
@@ -189,9 +328,9 @@ export function generateNosSdkClientScript(appId = 'sandbox-app'): string {
  */
 export function injectNosSdkIntoHtml(
   html: string,
-  opts: { appId: string; theme: string; scheme: 'light' | 'dark' }
+  opts: { appId: string; theme: string; scheme: 'light' | 'dark'; nonce?: string; includeCompat?: boolean }
 ): string {
-  const script = `<script>${generateNosSdkClientScript(opts.appId)}</script>`;
+  const script = `<script>${generateNosSdkClientScript(opts.appId, { nonce: opts.nonce, includeCompat: opts.includeCompat })}</script>`;
   const themeStyle = `<style id="nos-sdk-theme">
 :root { color-scheme: ${opts.scheme}; }
 :root[data-scheme="light"] {
@@ -212,34 +351,104 @@ export function injectNosSdkIntoHtml(
 }
 body { background: var(--nos-bg); color: var(--nos-text); transition: background 180ms ease, color 180ms ease; }
 </style>`;
-  const attrPatch = `<script>document.documentElement.dataset.theme=${JSON.stringify(opts.theme)};document.documentElement.dataset.scheme=${JSON.stringify(opts.scheme)};document.documentElement.classList.toggle('dark',${opts.scheme === 'dark'});</script>`;
+  const attrPatch = `<script>document.documentElement.dataset.theme=${JSON.stringify(opts.theme)};document.documentElement.dataset.scheme=${JSON.stringify(opts.scheme)};document.documentElement.dataset.nosHost='1';document.documentElement.dataset.nosAppId=${JSON.stringify(opts.appId)};document.documentElement.classList.toggle('dark',${opts.scheme === 'dark'});</script>`;
 
   if (/<\/head>/i.test(html)) {
     return html.replace(/<\/head>/i, `${themeStyle}\n${script}\n${attrPatch}\n</head>`);
   }
-  return `<!doctype html><html data-theme="${opts.theme}" data-scheme="${opts.scheme}" class="${opts.scheme === 'dark' ? 'dark' : ''}"><head><meta charset="utf-8">${themeStyle}${script}${attrPatch}</head><body>${html}</body></html>`;
+  return `<!doctype html><html data-theme="${opts.theme}" data-scheme="${opts.scheme}" data-nos-host="1" data-nos-app-id="${opts.appId}" class="${opts.scheme === 'dark' ? 'dark' : ''}"><head><meta charset="utf-8">${themeStyle}${script}${attrPatch}</head><body>${html}</body></html>`;
+}
+
+export function formatBridgeReply(
+  envelope: 'jsonrpc' | 'legacy-sdk' | 'legacy-plugin',
+  id: string,
+  ok: boolean,
+  result?: unknown,
+  error?: string
+): NosSdkBridgeResponse {
+  if (envelope === 'legacy-plugin') {
+    return {
+      __nosSdkReply: true,
+      type: 'nos-plugin-reply',
+      id,
+      ok,
+      result,
+      error,
+    };
+  }
+  return {
+    __nosSdkReply: true,
+    jsonrpc: '2.0',
+    id,
+    ok,
+    ...(ok ? { result } : { error }),
+  };
 }
 
 /**
- * Capability-gated host dispatcher for sandboxed iframe `nOS.*` SDK requests.
+ * Unified capability-gated host dispatcher for JSON-RPC 2.0, `__nosSdk`, and `nos-plugin-rpc`.
  */
 export async function handleNosSdkRequest(
-  req: NosSdkBridgeRequest,
+  rawReq: NosSdkBridgeRequest | unknown,
   ctx: NosSdkHostContext
 ): Promise<NosSdkBridgeResponse> {
-  const { id, method, params = {} } = req;
-  const requiredCap = METHOD_CAPABILITY[method];
-  if (requiredCap === undefined) {
-    ctx.onLog?.({ dir: 'err', method, detail: `Unknown SDK method` });
-    return { __nosSdkReply: true, id, ok: false, error: `Unknown SDK method: ${method}` };
+  const normalized = normalizeIncomingBridgeMessage(rawReq);
+  if (!normalized) {
+    return { __nosSdkReply: true, id: 'unknown', ok: false, error: 'Malformed SDK request envelope' };
   }
 
+  const { envelope, id, method, params, nonce } = normalized;
+
+  // Enforce session nonce when configured on the host bridge (allow handshake to establish/verify)
+  if (ctx.expectedNonce && method !== 'sdk.handshake' && nonce && nonce !== ctx.expectedNonce) {
+    nativeKernel.recordSyscall('sys_cap_check', ctx.appId, { method, reason: 'invalid-nonce' }, 'denied', 0);
+    ctx.onLog?.({ dir: 'err', method, detail: 'Denied invalid session nonce' });
+    return formatBridgeReply(envelope, id, false, undefined, 'Invalid bridge session nonce');
+  }
+
+  const spec = NOS_RPC_METHOD_MAP[method];
+  if (!spec) {
+    ctx.onLog?.({ dir: 'err', method, detail: 'Unknown SDK method' });
+    return formatBridgeReply(envelope, id, false, undefined, `Unknown SDK method: ${method}`);
+  }
+
+  const requiredCap = spec.capability;
   if (requiredCap !== null) {
-    const allowed = ctx.capabilities.includes(requiredCap) && nativeKernel.checkCapability(ctx.appId, requiredCap);
+    let allowed = ctx.capabilities.includes(requiredCap) && nativeKernel.checkCapability(ctx.appId, requiredCap);
+    if (!allowed && ctx.onRequestConsent) {
+      const detail =
+        typeof params.path === 'string'
+          ? params.path
+          : typeof params.url === 'string'
+          ? params.url
+          : typeof params.message === 'string'
+          ? params.message.slice(0, 80)
+          : undefined;
+      const decision = await ctx.onRequestConsent({
+        appId: ctx.appId,
+        appName: ctx.title,
+        capability: requiredCap,
+        method,
+        risk: spec.risk,
+        detail,
+      });
+      if (decision === 'always') {
+        nativeKernel.grantCapabilities(ctx.appId, [requiredCap]);
+        allowed = true;
+      } else if (decision === 'once') {
+        allowed = true;
+      }
+    }
     if (!allowed) {
       nativeKernel.recordSyscall('sys_cap_check', ctx.appId, { method, requiredCap }, 'denied', 0);
       ctx.onLog?.({ dir: 'err', method, detail: `Denied missing capability ${requiredCap}` });
-      return { __nosSdkReply: true, id, ok: false, error: `Permission denied: missing "${requiredCap}" capability` };
+      return formatBridgeReply(
+        envelope,
+        id,
+        false,
+        undefined,
+        `Permission denied: missing "${requiredCap}" capability`
+      );
     }
   }
 
@@ -248,6 +457,15 @@ export async function handleNosSdkRequest(
   try {
     let result: unknown;
     switch (method) {
+      case 'sdk.handshake':
+        result = {
+          version: NOS_SDK_VERSION,
+          protocol: NOS_RPC_VERSION,
+          appId: ctx.appId,
+          runtime: 'nos-host',
+          capabilities: ctx.capabilities,
+        };
+        break;
       case 'theme.get':
         result = { theme: ctx.theme, scheme: ctx.scheme };
         break;
@@ -255,20 +473,45 @@ export async function handleNosSdkRequest(
         ctx.setTitle?.(String(params.title || ctx.title));
         result = { ok: true };
         break;
+      case 'window.setBadge': {
+        const raw = params.count;
+        const count = raw === null || raw === undefined ? null : Math.max(0, Math.min(999, Math.round(Number(raw) || 0)));
+        ctx.setBadge?.(count);
+        result = { ok: true, count };
+        break;
+      }
       case 'notify.send': {
         const level = (['info', 'success', 'warning', 'error'].includes(String(params.level))
           ? String(params.level)
           : 'info') as 'info' | 'success' | 'warning' | 'error';
-        ctx.notify?.(String(params.message || ''), level);
+        ctx.notify?.(String(params.message || '').slice(0, 240), level);
         result = { delivered: true };
         break;
       }
       case 'clipboard.write': {
         const text = String(params.text || '');
-        if (navigator.clipboard?.writeText) {
+        if (privacyMonitor.isBlocked('clipboard')) {
+          privacyMonitor.recordBlockedAttempt('clipboard', ctx.appId, 'SDK clipboard write blocked by Security');
+          throw new Error('Clipboard access is blocked in Security settings.');
+        }
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
           await navigator.clipboard.writeText(text);
         }
+        privacyMonitor.recordPulse('clipboard', ctx.appId, `Copied ${text.length} chars`, 2200);
         result = { copied: true, length: text.length };
+        break;
+      }
+      case 'clipboard.read': {
+        if (privacyMonitor.isBlocked('clipboard')) {
+          privacyMonitor.recordBlockedAttempt('clipboard', ctx.appId, 'SDK clipboard read blocked by Security');
+          throw new Error('Clipboard access is blocked in Security settings.');
+        }
+        let text = '';
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
+          text = await navigator.clipboard.readText();
+        }
+        privacyMonitor.recordPulse('clipboard', ctx.appId, 'Read host clipboard', 2200);
+        result = { text };
         break;
       }
       case 'storage.get': {
@@ -298,14 +541,18 @@ export async function handleNosSdkRequest(
       }
       case 'fs.readText': {
         const path = String(params.path || '');
-        if (!path.startsWith('home:/')) throw new Error('Sandbox fs access limited to home:/');
+        if (!path.startsWith('home:/') && !path.startsWith('opfs:/')) {
+          throw new Error('Sandbox fs access limited to home:/ or opfs:/');
+        }
         nativeKernel.recordSyscall('sys_read', ctx.appId, { path }, 'ok', 1);
         result = await vfsReadText(path);
         break;
       }
       case 'fs.writeText': {
         const path = String(params.path || '');
-        if (!path.startsWith('home:/')) throw new Error('Sandbox fs access limited to home:/');
+        if (!path.startsWith('home:/') && !path.startsWith('opfs:/')) {
+          throw new Error('Sandbox fs access limited to home:/ or opfs:/');
+        }
         const content = String(params.content ?? '');
         await vfsWriteText(path, content);
         nativeKernel.recordSyscall('sys_write', ctx.appId, { path, bytes: content.length }, 'ok', 1);
@@ -321,7 +568,7 @@ export async function handleNosSdkRequest(
       case 'kernel.status': {
         const mem = nativeKernel.getMemoryStats();
         result = {
-          version: 'nOS-kernel 2.0',
+          version: 'nOS-kernel 2.1',
           uptimeSec: Math.round(nativeKernel.getUptimeMs() / 1000),
           services: nativeKernel.getServices().length,
           processes: nativeKernel.getProcesses().length,
@@ -377,14 +624,31 @@ export async function handleNosSdkRequest(
         result = reading;
         break;
       }
+      case 'intents.getPending':
+        result = ctx.pendingIntent ?? null;
+        break;
+      case 'intents.openUrl': {
+        const targetAppId = String(params.appId || '').trim();
+        if (!targetAppId) throw new Error('Target appId is required.');
+        ctx.openApp?.(targetAppId, params.args && typeof params.args === 'object' ? (params.args as Record<string, unknown>) : undefined);
+        result = { ok: true };
+        break;
+      }
+      case 'tools.list':
+        result = MCP_TOOL_SPECS.map((t) => ({
+          name: t.name,
+          description: t.description,
+          safety: t.safety,
+        }));
+        break;
       default:
         throw new Error(`Unhandled method: ${method}`);
     }
     ctx.onLog?.({ dir: 'out', method, detail: JSON.stringify(result).slice(0, 120) });
-    return { __nosSdkReply: true, id, ok: true, result };
+    return formatBridgeReply(envelope, id, true, result);
   } catch (err) {
     const message = err instanceof Error ? err.message : 'SDK bridge error';
     ctx.onLog?.({ dir: 'err', method, detail: message });
-    return { __nosSdkReply: true, id, ok: false, error: message };
+    return formatBridgeReply(envelope, id, false, undefined, message);
   }
 }

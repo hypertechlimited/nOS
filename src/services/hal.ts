@@ -5,6 +5,7 @@ import type {
   HalNetworkFetchResult,
   HalTarget,
 } from '../types/os';
+import { privacyMonitor } from './privacyMonitor';
 
 export interface HalPowerController {
   readonly supported: boolean;
@@ -196,16 +197,23 @@ class BrowserHostHAL implements PlatformHAL {
         if (this.wakeLockSentinel) {
           await this.wakeLockSentinel.release().catch(() => {});
           this.wakeLockSentinel = null;
+          privacyMonitor.setStateActivity('screen', false, 'HAL Power', 'Wake lock released');
           this.emit();
         }
         return false;
       }
+      if (privacyMonitor.isBlocked('screen')) {
+        privacyMonitor.recordBlockedAttempt('screen', 'HAL Power', 'Screen Wake Lock blocked by Security policy');
+        throw new Error('Screen Wake Lock is blocked in Security settings.');
+      }
       if (this.wakeLockSentinel && !this.wakeLockSentinel.released) return true;
       const sentinel = await navigator.wakeLock.request('screen');
       this.wakeLockSentinel = sentinel;
+      privacyMonitor.setStateActivity('screen', true, 'HAL Power', 'Display kept awake');
       sentinel.addEventListener('release', () => {
         if (this.wakeLockSentinel === sentinel) {
           this.wakeLockSentinel = null;
+          privacyMonitor.setStateActivity('screen', false, 'HAL Power', 'Wake lock released');
           this.emit();
         }
       });
@@ -227,10 +235,15 @@ class BrowserHostHAL implements PlatformHAL {
       return nav?.connection?.effectiveType || null;
     },
     fetch: async (url: string, opts: HalNetworkFetchOptions = {}): Promise<HalNetworkFetchResult> => {
+      if (privacyMonitor.isBlocked('network')) {
+        privacyMonitor.recordBlockedAttempt('network', 'HAL Network', `Blocked ${url}`);
+        throw new Error('Outbound network requests are blocked in Security settings.');
+      }
       const parsed = assertSafeClientHttpUrl(url);
       const method = String(opts.method || 'GET').trim().toUpperCase();
       const timeoutMs = Math.max(1000, Math.min(12000, Number(opts.timeoutMs) || 8000));
       const t0 = Date.now();
+      privacyMonitor.recordPulse('network', 'HAL Network', `${method} ${parsed.hostname}`, 1600);
 
       try {
         const proxyRes = await fetch('/api/net/fetch', {
@@ -306,70 +319,79 @@ class BrowserHostHAL implements PlatformHAL {
       );
     },
     getCurrentPosition: async (opts: HalLocationOptions = {}): Promise<HalLocationReading> => {
+      if (privacyMonitor.isBlocked('location')) {
+        privacyMonitor.recordBlockedAttempt('location', 'HAL Location', 'Location request blocked by Security policy');
+        throw new Error('Location access is blocked in Security settings.');
+      }
       const precision = opts.precision === 'coarse' ? 'coarse' : 'exact';
       const timeoutMs = Math.max(2000, Math.min(20000, Number(opts.timeoutMs) || 10000));
+      const stopLoc = privacyMonitor.startActivity('location', 'HAL Location', `Reading ${precision} position`);
 
-      if (this.target === 'desktop-tauri' || this.target === 'linux-session') {
-        const nativeLoc = await this.invokeTauri<{
-          latitude?: number;
-          longitude?: number;
-          accuracyMeters?: number;
-          altitudeMeters?: number | null;
-          timestamp?: number;
-        }>('nos_get_location', { highAccuracy: Boolean(opts.highAccuracy), timeoutMs });
-        if (nativeLoc && typeof nativeLoc.latitude === 'number' && typeof nativeLoc.longitude === 'number') {
-          return normalizeLocationReading(
-            {
-              latitude: nativeLoc.latitude,
-              longitude: nativeLoc.longitude,
-              accuracyMeters: nativeLoc.accuracyMeters ?? null,
-              altitudeMeters: nativeLoc.altitudeMeters ?? null,
-              headingDeg: null,
-              speedMps: null,
-              timestamp: nativeLoc.timestamp ?? Date.now(),
-              source: this.target === 'linux-session' ? 'linux-geoclue2' : 'tauri-native',
-            },
-            precision
-          );
-        }
-      }
-
-      if (typeof navigator === 'undefined' || !navigator.geolocation?.getCurrentPosition) {
-        throw new Error('Geolocation API is not available on this host.');
-      }
-
-      return new Promise<HalLocationReading>((resolve, reject) => {
-        navigator.geolocation.getCurrentPosition(
-          (pos) => {
-            resolve(
-              normalizeLocationReading(
-                {
-                  latitude: pos.coords.latitude,
-                  longitude: pos.coords.longitude,
-                  accuracyMeters: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null,
-                  altitudeMeters: pos.coords.altitude !== null && Number.isFinite(pos.coords.altitude) ? pos.coords.altitude : null,
-                  headingDeg: pos.coords.heading !== null && Number.isFinite(pos.coords.heading) ? pos.coords.heading : null,
-                  speedMps: pos.coords.speed !== null && Number.isFinite(pos.coords.speed) ? pos.coords.speed : null,
-                  timestamp: pos.timestamp || Date.now(),
-                  source: 'browser-geolocation',
-                },
-                precision
-              )
+      try {
+        if (this.target === 'desktop-tauri' || this.target === 'linux-session') {
+          const nativeLoc = await this.invokeTauri<{
+            latitude?: number;
+            longitude?: number;
+            accuracyMeters?: number;
+            altitudeMeters?: number | null;
+            timestamp?: number;
+          }>('nos_get_location', { highAccuracy: Boolean(opts.highAccuracy), timeoutMs });
+          if (nativeLoc && typeof nativeLoc.latitude === 'number' && typeof nativeLoc.longitude === 'number') {
+            return normalizeLocationReading(
+              {
+                latitude: nativeLoc.latitude,
+                longitude: nativeLoc.longitude,
+                accuracyMeters: nativeLoc.accuracyMeters ?? null,
+                altitudeMeters: nativeLoc.altitudeMeters ?? null,
+                headingDeg: null,
+                speedMps: null,
+                timestamp: nativeLoc.timestamp ?? Date.now(),
+                source: this.target === 'linux-session' ? 'linux-geoclue2' : 'tauri-native',
+              },
+              precision
             );
-          },
-          (err) => {
-            if (err.code === 1) reject(new Error('Location permission was denied by the user or browser.'));
-            else if (err.code === 2) reject(new Error('Location position is currently unavailable.'));
-            else if (err.code === 3) reject(new Error('Location request timed out.'));
-            else reject(new Error(err.message || 'Unable to acquire location.'));
-          },
-          {
-            enableHighAccuracy: Boolean(opts.highAccuracy && precision === 'exact'),
-            timeout: timeoutMs,
-            maximumAge: Math.max(0, Number(opts.maximumAgeMs) || 30_000),
           }
-        );
-      });
+        }
+
+        if (typeof navigator === 'undefined' || !navigator.geolocation?.getCurrentPosition) {
+          throw new Error('Geolocation API is not available on this host.');
+        }
+
+        return await new Promise<HalLocationReading>((resolve, reject) => {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => {
+              resolve(
+                normalizeLocationReading(
+                  {
+                    latitude: pos.coords.latitude,
+                    longitude: pos.coords.longitude,
+                    accuracyMeters: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null,
+                    altitudeMeters: pos.coords.altitude !== null && Number.isFinite(pos.coords.altitude) ? pos.coords.altitude : null,
+                    headingDeg: pos.coords.heading !== null && Number.isFinite(pos.coords.heading) ? pos.coords.heading : null,
+                    speedMps: pos.coords.speed !== null && Number.isFinite(pos.coords.speed) ? pos.coords.speed : null,
+                    timestamp: pos.timestamp || Date.now(),
+                    source: 'browser-geolocation',
+                  },
+                  precision
+                )
+              );
+            },
+            (err) => {
+              if (err.code === 1) reject(new Error('Location permission was denied by the user or browser.'));
+              else if (err.code === 2) reject(new Error('Location position is currently unavailable.'));
+              else if (err.code === 3) reject(new Error('Location request timed out.'));
+              else reject(new Error(err.message || 'Unable to acquire location.'));
+            },
+            {
+              enableHighAccuracy: Boolean(opts.highAccuracy && precision === 'exact'),
+              timeout: timeoutMs,
+              maximumAge: Math.max(0, Number(opts.maximumAgeMs) || 30_000),
+            }
+          );
+        });
+      } finally {
+        stopLoc();
+      }
     },
   };
 

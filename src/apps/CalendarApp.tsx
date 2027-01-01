@@ -6,8 +6,10 @@ import {
   Calendar as CalendarIcon,
   ChevronLeft,
   ChevronRight,
+  Download,
   Plus,
   RotateCcw,
+  Search,
   Trash2,
 } from 'lucide-react';
 import {
@@ -24,13 +26,22 @@ import { vfsReadJson, vfsWriteText } from '../lib/vfs';
 import { timerService } from '../services/timerService';
 import { DEFAULT_LOCALE, type AppRuntimeProps } from '../types/os';
 
+type EventCategory = 'work' | 'personal' | 'reminder';
+
 interface CalendarEvent {
   id: string;
   date: string; // YYYY-MM-DD (AD ISO key)
   time?: string; // HH:MM
   title: string;
   notes?: string;
+  category?: EventCategory;
 }
+
+const CATEGORY_DOT: Record<EventCategory, string> = {
+  work: '#6ea4f7',
+  personal: '#4fd1c5',
+  reminder: '#e5b869',
+};
 
 interface DayCell {
   isoKey: string;
@@ -76,6 +87,8 @@ export const CalendarApp: React.FC<AppRuntimeProps> = ({ settings, notify, playS
   const [newTitle, setNewTitle] = useState('');
   const [newTime, setNewTime] = useState('09:30');
   const [newNotes, setNewNotes] = useState('');
+  const [newCategory, setNewCategory] = useState<EventCategory>('work');
+  const [agendaSearch, setAgendaSearch] = useState('');
 
   // Converter pane toggle
   const [converterOpen, setConverterOpen] = useState(false);
@@ -192,6 +205,19 @@ export const CalendarApp: React.FC<AppRuntimeProps> = ({ settings, notify, playS
     [events, selectedIso]
   );
 
+  const searchResults = useMemo(() => {
+    const q = agendaSearch.trim().toLowerCase();
+    if (!q) return [];
+    return events
+      .filter(
+        (ev) =>
+          ev.title.toLowerCase().includes(q) ||
+          (ev.notes || '').toLowerCase().includes(q) ||
+          ev.date.includes(q)
+      )
+      .sort((a, b) => a.date.localeCompare(b.date) || (a.time || '').localeCompare(b.time || ''));
+  }, [agendaSearch, events]);
+
   const stepMonth = (dir: -1 | 1) => {
     if (mode === 'ad') {
       let m = adCursor.month + dir;
@@ -237,12 +263,48 @@ export const CalendarApp: React.FC<AppRuntimeProps> = ({ settings, notify, playS
       time: newTime || undefined,
       title: title.slice(0, 80),
       notes: newNotes.trim().slice(0, 240) || undefined,
+      category: newCategory,
     };
     await persistEvents([...events, item]);
     setNewTitle('');
     setNewNotes('');
     playSound('notify');
     notify(`Scheduled "${item.title}" for ${selectedIso}.`, 'success', 'calendar');
+  };
+
+  const handleExportIcs = () => {
+    if (events.length === 0) {
+      notify('No scheduled events to export.', 'warning', 'calendar');
+      return;
+    }
+    const lines = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//nOS//Calendar//EN',
+      ...events.flatMap((ev) => {
+        const ymd = ev.date.replace(/-/g, '');
+        const hm = (ev.time || '09:00').replace(':', '');
+        return [
+          'BEGIN:VEVENT',
+          `UID:${ev.id}@nos.local`,
+          `DTSTART:${ymd}T${hm}00`,
+          `SUMMARY:${ev.title.replace(/[\r\n,;]/g, ' ')}`,
+          ...(ev.notes ? [`DESCRIPTION:${ev.notes.replace(/[\r\n,;]/g, ' ')}`] : []),
+          'END:VEVENT',
+        ];
+      }),
+      'END:VCALENDAR',
+    ];
+    const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `nos-calendar-${todayIso}.ics`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    notify(`Exported ${events.length} event(s) to .ics file.`, 'success', 'calendar');
   };
 
   const handleRemoveEvent = async (id: string) => {
@@ -300,7 +362,7 @@ export const CalendarApp: React.FC<AppRuntimeProps> = ({ settings, notify, playS
             </button>
           </div>
         )}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--nos-border)] bg-black/15 px-3 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--nos-border)] bg-[var(--nos-fill)] px-3 py-2">
           <div className="flex items-center gap-1.5">
             <button type="button" onClick={() => stepMonth(-1)} className="nos-btn p-1.5" aria-label="Previous month">
               <ChevronLeft className="h-3.5 w-3.5" />
@@ -324,7 +386,7 @@ export const CalendarApp: React.FC<AppRuntimeProps> = ({ settings, notify, playS
             <button type="button" onClick={jumpToToday} className="nos-btn py-1 px-2.5 text-[11px]">
               Today
             </button>
-            <div className="flex rounded-xl border border-[var(--nos-border)] bg-black/20 p-0.5">
+            <div className="flex rounded-xl border border-[var(--nos-border)] bg-[var(--nos-input-bg)] p-0.5">
               <button
                 type="button"
                 onClick={() => setMode('ad')}
@@ -352,12 +414,20 @@ export const CalendarApp: React.FC<AppRuntimeProps> = ({ settings, notify, playS
             >
               <ArrowLeftRight className="h-3.5 w-3.5" />
             </button>
+            <button
+              type="button"
+              onClick={handleExportIcs}
+              className="nos-btn py-1 px-2 text-[11px]"
+              title="Export events as .ics"
+            >
+              <Download className="h-3.5 w-3.5" />
+            </button>
           </div>
         </div>
 
         {converterOpen && (
-          <div className="grid gap-3 border-b border-[var(--nos-border)] bg-black/20 p-3 sm:grid-cols-2">
-            <div className="space-y-1.5 rounded-xl border border-[var(--nos-border)] bg-white/[0.03] p-2.5">
+          <div className="grid gap-3 border-b border-[var(--nos-border)] bg-[var(--nos-fill)] p-3 sm:grid-cols-2">
+            <div className="space-y-1.5 rounded-xl border border-[var(--nos-border)] bg-[var(--nos-input-bg)] p-2.5">
               <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--nos-muted)]">
                 AD → Bikram Sambat
               </div>
@@ -372,7 +442,7 @@ export const CalendarApp: React.FC<AppRuntimeProps> = ({ settings, notify, playS
               </div>
             </div>
 
-            <div className="space-y-1.5 rounded-xl border border-[var(--nos-border)] bg-white/[0.03] p-2.5">
+            <div className="space-y-1.5 rounded-xl border border-[var(--nos-border)] bg-[var(--nos-input-bg)] p-2.5">
               <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--nos-muted)]">
                 Bikram Sambat → AD
               </div>
@@ -489,8 +559,8 @@ export const CalendarApp: React.FC<AppRuntimeProps> = ({ settings, notify, playS
       </div>
 
       {/* Right Day Agenda Drawer */}
-      <aside className="flex w-full shrink-0 flex-col border-t border-[var(--nos-border)] bg-black/15 p-3.5 md:w-64 md:border-t-0 md:border-l">
-        <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-[var(--nos-border)]">
+      <aside className="flex w-full shrink-0 flex-col border-t border-[var(--nos-border)] bg-[var(--nos-fill)] p-3.5 md:w-68 md:border-t-0 md:border-l">
+        <div className="flex items-start justify-between gap-2 border-b border-[var(--nos-border)] pb-2.5">
           <div>
             <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--nos-muted)]">
               <CalendarIcon className="h-3 w-3 text-[var(--nos-primary)]" /> Day Agenda
@@ -502,36 +572,94 @@ export const CalendarApp: React.FC<AppRuntimeProps> = ({ settings, notify, playS
           </div>
         </div>
 
-        <form onSubmit={handleAddEvent} className="mt-3 space-y-1.5">
-          <div className="flex gap-1.5">
-            <input
-              type="text"
-              value={newTitle}
-              onChange={(e) => setNewTitle(e.target.value)}
-              placeholder="Event title…"
-              className="nos-input flex-1 py-1.5 text-xs"
-            />
-            <input
-              type="time"
-              value={newTime}
-              onChange={(e) => setNewTime(e.target.value)}
-              className="nos-input w-24 py-1.5 font-mono-tabular text-[11px]"
-            />
-          </div>
+        <div className="relative mt-2.5">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-[var(--nos-muted)]" />
           <input
             type="text"
-            value={newNotes}
-            onChange={(e) => setNewNotes(e.target.value)}
-            placeholder="Notes (optional)"
-            className="nos-input py-1.5 text-xs"
+            value={agendaSearch}
+            onChange={(e) => setAgendaSearch(e.target.value)}
+            placeholder="Search all events…"
+            aria-label="Search scheduled events"
+            className="nos-input py-1.5 pl-7 text-[11px]"
           />
-          <button type="submit" className="nos-btn nos-btn-primary w-full py-1.5 text-xs">
-            <Plus className="h-3.5 w-3.5" /> Add Event
-          </button>
-        </form>
+        </div>
+
+        {!agendaSearch.trim() && (
+          <form onSubmit={handleAddEvent} className="mt-2.5 space-y-1.5">
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                value={newTitle}
+                onChange={(e) => setNewTitle(e.target.value)}
+                placeholder="Event title…"
+                className="nos-input flex-1 py-1.5 text-xs"
+              />
+              <input
+                type="time"
+                value={newTime}
+                onChange={(e) => setNewTime(e.target.value)}
+                className="nos-input w-24 py-1.5 font-mono-tabular text-[11px]"
+              />
+            </div>
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                value={newNotes}
+                onChange={(e) => setNewNotes(e.target.value)}
+                placeholder="Notes (optional)"
+                className="nos-input flex-1 py-1.5 text-xs"
+              />
+              <select
+                value={newCategory}
+                onChange={(e) => setNewCategory(e.target.value as EventCategory)}
+                aria-label="Event category"
+                className="nos-input w-24 py-1.5 text-[11px]"
+              >
+                <option value="work">Work</option>
+                <option value="personal">Personal</option>
+                <option value="reminder">Reminder</option>
+              </select>
+            </div>
+            <button type="submit" className="nos-btn nos-btn-primary w-full py-1.5 text-xs">
+              <Plus className="h-3.5 w-3.5" /> Add Event
+            </button>
+          </form>
+        )}
 
         <div className="mt-3 min-h-0 flex-1 space-y-2 overflow-y-auto">
-          {selectedEvents.length === 0 ? (
+          {agendaSearch.trim() ? (
+            searchResults.length === 0 ? (
+              <p className="py-6 text-center text-[11px] text-[var(--nos-muted)]">
+                No events matching &ldquo;{agendaSearch.trim()}&rdquo;.
+              </p>
+            ) : (
+              searchResults.map((ev) => (
+                <button
+                  key={ev.id}
+                  type="button"
+                  onClick={() => {
+                    const [y, m] = ev.date.split('-').map(Number);
+                    setAdCursor({ year: y, month: m });
+                    setSelectedIso(ev.date);
+                    setAgendaSearch('');
+                  }}
+                  className="block w-full rounded-xl border border-[var(--nos-border)] bg-[var(--nos-input-bg)] p-2.5 text-left transition hover:border-[var(--nos-border-strong)]"
+                >
+                  <div className="font-mono-tabular flex items-center gap-1.5 text-[10px] text-[var(--nos-primary)]">
+                    <span
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{ backgroundColor: CATEGORY_DOT[ev.category || 'work'] }}
+                    />
+                    <span>
+                      {ev.date}
+                      {ev.time ? ` · ${ev.time}` : ''}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 font-semibold leading-snug text-[var(--nos-text)]">{ev.title}</div>
+                </button>
+              ))
+            )
+          ) : selectedEvents.length === 0 ? (
             <p className="py-6 text-center text-[11px] text-[var(--nos-muted)]">
               No events scheduled for this date.
             </p>
@@ -539,15 +667,20 @@ export const CalendarApp: React.FC<AppRuntimeProps> = ({ settings, notify, playS
             selectedEvents.map((ev) => (
               <div
                 key={ev.id}
-                className="rounded-xl border border-[var(--nos-border)] bg-white/[0.03] p-2.5 space-y-1"
+                className="space-y-1 rounded-xl border border-[var(--nos-border)] bg-[var(--nos-input-bg)] p-2.5"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    {ev.time && (
-                      <div className="font-mono-tabular text-[10px] font-semibold text-[var(--nos-primary)]">
-                        {ev.time}
-                      </div>
-                    )}
+                    <div className="font-mono-tabular flex items-center gap-1.5 text-[10px] font-semibold text-[var(--nos-primary)]">
+                      <span
+                        className="h-1.5 w-1.5 rounded-full"
+                        style={{ backgroundColor: CATEGORY_DOT[ev.category || 'work'] }}
+                      />
+                      <span>
+                        {ev.time || 'All day'}
+                        {ev.category ? ` · ${ev.category}` : ''}
+                      </span>
+                    </div>
                     <div className="font-semibold leading-snug">{ev.title}</div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
@@ -558,7 +691,7 @@ export const CalendarApp: React.FC<AppRuntimeProps> = ({ settings, notify, playS
                           timerService.addAlarm(ev.time!, ev.title);
                           notify(`Set alarm at ${ev.time} for "${ev.title}".`, 'success', 'calendar');
                         }}
-                        className="rounded p-1 text-[var(--nos-muted)] hover:bg-white/10 hover:text-[var(--nos-text)]"
+                        className="rounded p-1 text-[var(--nos-muted)] hover:bg-[var(--nos-fill-hover)] hover:text-[var(--nos-text)]"
                         title="Add daily alarm in timerd"
                       >
                         <BellPlus className="h-3 w-3" />
@@ -567,7 +700,7 @@ export const CalendarApp: React.FC<AppRuntimeProps> = ({ settings, notify, playS
                     <button
                       type="button"
                       onClick={() => void handleRemoveEvent(ev.id)}
-                      className="rounded p-1 text-[var(--nos-muted)] hover:bg-red-500/15 hover:text-red-300"
+                      className="rounded p-1 text-[var(--nos-muted)] hover:bg-red-500/15 hover:text-[var(--nos-text-danger)]"
                       aria-label="Delete event"
                     >
                       <Trash2 className="h-3 w-3" />

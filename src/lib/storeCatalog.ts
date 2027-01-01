@@ -625,6 +625,80 @@ export const STORE_APPLETS: StoreAppletManifest[] = [
        pat.oninput = run; flg.oninput = run; txt.oninput = run; run();`
     ),
   },
+  {
+    id: 'applet-net-probe',
+    slug: 'net-probe',
+    name: 'NetProbe Inspector',
+    tagline: 'Inspect HTTP response headers, latency, and CORS policy safely',
+    category: 'Developer',
+    tags: ['http', 'fetch', 'headers', 'cors', 'latency', 'network', 'probe', 'rest'],
+    developer: 'nOS Core Team',
+    version: '1.0.0',
+    sizeLabel: '2.2 KB',
+    accent: '#38bdf8',
+    shapeId: 'compass',
+    capabilities: ['network', 'clipboard'],
+    interactiveJs: true,
+    htmlContent: wrapHtmlApplet(
+      'NetProbe Inspector',
+      `<h2 style="margin:0 0 10px">NetProbe Inspector</h2>
+       <form id="f" class="row" style="margin-bottom:10px">
+         <input id="u" value="https://api.github.com/zen" style="flex:1" class="mono" />
+         <button type="submit">Probe</button>
+       </form>
+       <pre id="out" class="card mono" style="white-space:pre-wrap;min-height:110px">Ready to inspect HEAD/GET headers.</pre>`,
+      `const u = document.getElementById('u'), out = document.getElementById('out');
+       document.getElementById('f').onsubmit = async (e) => {
+         e.preventDefault();
+         const t0 = performance.now();
+         out.textContent = 'Probing...';
+         try {
+           const res = await fetch(u.value.trim(), { method: 'GET' });
+           const ms = (performance.now() - t0).toFixed(1);
+           const body = (await res.text()).slice(0, 320);
+           out.textContent = res.status + ' ' + res.statusText + ' (' + ms + ' ms)\\n' + body;
+         } catch (err) {
+           out.textContent = 'Request blocked or unreachable: ' + err.message;
+         }
+       };`
+    ),
+  },
+  {
+    id: 'applet-meridian-geo',
+    slug: 'meridian-compass',
+    name: 'Meridian Geo & Solar',
+    tagline: 'Convert local GPS coordinates, DMS notation & solar noon offset',
+    category: 'Utilities',
+    tags: ['gps', 'coordinates', 'latitude', 'longitude', 'solar', 'meridian', 'geography'],
+    developer: 'nOS Community',
+    version: '1.0.0',
+    sizeLabel: '2.1 KB',
+    accent: '#22d3ee',
+    shapeId: 'circle',
+    capabilities: ['location', 'storage'],
+    interactiveJs: true,
+    htmlContent: wrapHtmlApplet(
+      'Meridian Geo & Solar',
+      `<h2 style="margin:0 0 10px">Meridian Geo & Solar</h2>
+       <div class="card row">
+         <button id="loc">Use Device GPS</button>
+         <span id="status" class="muted">Kathmandu baseline loaded</span>
+       </div>
+       <div id="geo" class="card mono"></div>`,
+      `const geo = document.getElementById('geo'), st = document.getElementById('status');
+       function show(lat, lon){
+         const dms = (v, pos, neg) => { const a = Math.abs(v), d = Math.floor(a), m = Math.floor((a-d)*60), s = (((a-d)*60-m)*60).toFixed(1); return d+'°'+m+"'"+s+'" '+(v>=0?pos:neg); };
+         const offsetMin = Math.round(lon * 4);
+         geo.textContent = 'Decimal: ' + lat.toFixed(5) + ', ' + lon.toFixed(5) + '\\nDMS: ' + dms(lat,'N','S') + ' · ' + dms(lon,'E','W') + '\\nSolar offset from UTC: ' + (offsetMin>=0?'+':'') + offsetMin + ' min';
+       }
+       document.getElementById('loc').onclick = () => {
+         if(!navigator.geolocation){ st.textContent='Geolocation unavailable'; return; }
+         st.textContent='Locating...';
+         navigator.geolocation.getCurrentPosition(p => { st.textContent='Live fix acquired'; show(p.coords.latitude, p.coords.longitude); }, e => { st.textContent=e.message; });
+       };
+       show(27.7172, 85.3240);`
+    ),
+  },
 ];
 
 // ── Search Indexing Engine ─────────────────────────────────────────────────
@@ -788,3 +862,140 @@ export function searchAndFilterApplets(
     .sort((a, b) => b[1] - a[1] || index.byId.get(a[0])!.name.localeCompare(index.byId.get(b[0])!.name))
     .map(([id]) => index.byId.get(id)!);
 }
+
+// ── User Reviews & Rating Filter Helpers ───────────────────────────────────
+
+export interface StoreAppletReview {
+  id: string;
+  appletId: string;
+  author: string;
+  rating: number; // integer 1..5
+  comment?: string;
+  updatedAt: string;
+}
+
+export interface StoreAppletRatingSummary {
+  average: number;
+  count: number;
+  latestComment?: string;
+}
+
+export type StoreRatingSortMode =
+  | 'default'
+  | 'rating-desc'
+  | 'rating-asc'
+  | 'most-reviewed'
+  | 'min-4'
+  | 'min-3'
+  | 'unrated';
+
+export function isValidStoreReview(value: unknown): value is StoreAppletReview {
+  if (!value || typeof value !== 'object') return false;
+  const r = value as Partial<StoreAppletReview>;
+  return (
+    typeof r.id === 'string' &&
+    typeof r.appletId === 'string' &&
+    typeof r.author === 'string' &&
+    typeof r.rating === 'number' &&
+    Number.isFinite(r.rating) &&
+    r.rating >= 1 &&
+    r.rating <= 5 &&
+    typeof r.updatedAt === 'string'
+  );
+}
+
+export function computeAppletRatingMap(
+  reviews: readonly StoreAppletReview[]
+): Record<string, StoreAppletRatingSummary> {
+  const buckets = new Map<string, { sum: number; count: number; latestTs: number; latestComment?: string }>();
+  for (const rev of reviews) {
+    const rating = Math.max(1, Math.min(5, Math.round(rev.rating)));
+    const ts = Date.parse(rev.updatedAt) || 0;
+    const prev = buckets.get(rev.appletId) || { sum: 0, count: 0, latestTs: -1 };
+    prev.sum += rating;
+    prev.count += 1;
+    if (rev.comment?.trim() && ts >= prev.latestTs) {
+      prev.latestTs = ts;
+      prev.latestComment = rev.comment.trim();
+    }
+    buckets.set(rev.appletId, prev);
+  }
+  const out: Record<string, StoreAppletRatingSummary> = {};
+  for (const [id, b] of buckets.entries()) {
+    out[id] = {
+      average: Number((b.sum / b.count).toFixed(2)),
+      count: b.count,
+      latestComment: b.latestComment,
+    };
+  }
+  return out;
+}
+
+export function filterAndSortAppletsByRating(
+  items: readonly StoreAppletManifest[],
+  ratingMap: Record<string, StoreAppletRatingSummary>,
+  mode: StoreRatingSortMode
+): StoreAppletManifest[] {
+  if (mode === 'default') return [...items];
+
+  const getAvg = (id: string) => ratingMap[id]?.average ?? null;
+  const getCount = (id: string) => ratingMap[id]?.count ?? 0;
+
+  if (mode === 'min-4') {
+    return items
+      .filter((item) => {
+        const avg = getAvg(item.id);
+        return avg !== null && avg >= 4;
+      })
+      .sort((a, b) => (getAvg(b.id) ?? 0) - (getAvg(a.id) ?? 0) || getCount(b.id) - getCount(a.id));
+  }
+
+  if (mode === 'min-3') {
+    return items
+      .filter((item) => {
+        const avg = getAvg(item.id);
+        return avg !== null && avg >= 3;
+      })
+      .sort((a, b) => (getAvg(b.id) ?? 0) - (getAvg(a.id) ?? 0) || getCount(b.id) - getCount(a.id));
+  }
+
+  if (mode === 'unrated') {
+    return items.filter((item) => getCount(item.id) === 0);
+  }
+
+  const copy = [...items];
+  if (mode === 'rating-desc') {
+    copy.sort((a, b) => {
+      const avgA = getAvg(a.id);
+      const avgB = getAvg(b.id);
+      if (avgA === null && avgB === null) return 0;
+      if (avgA === null) return 1;
+      if (avgB === null) return -1;
+      return avgB - avgA || getCount(b.id) - getCount(a.id) || a.name.localeCompare(b.name);
+    });
+    return copy;
+  }
+
+  if (mode === 'rating-asc') {
+    copy.sort((a, b) => {
+      const avgA = getAvg(a.id);
+      const avgB = getAvg(b.id);
+      if (avgA === null && avgB === null) return 0;
+      if (avgA === null) return 1;
+      if (avgB === null) return -1;
+      return avgA - avgB || getCount(b.id) - getCount(a.id) || a.name.localeCompare(b.name);
+    });
+    return copy;
+  }
+
+  // 'most-reviewed'
+  copy.sort((a, b) => {
+    const cDiff = getCount(b.id) - getCount(a.id);
+    if (cDiff !== 0) return cDiff;
+    const avgDiff = (getAvg(b.id) ?? 0) - (getAvg(a.id) ?? 0);
+    if (avgDiff !== 0) return avgDiff;
+    return a.name.localeCompare(b.name);
+  });
+  return copy;
+}
+

@@ -62,8 +62,8 @@ export const DesktopGrid: React.FC<DesktopGridProps> = ({
   const desktopShortcuts = APP_REGISTRY.filter((a) => a.desktopShortcut);
   const darkLabelOnLight = (theme === 'paper' || theme === 'parchment') && wallpaper === 'vector:orbital';
   const labelClass = darkLabelOnLight
-    ? 'text-slate-900 font-semibold'
-    : 'text-white font-medium drop-shadow';
+    ? 'rounded-md bg-white/75 px-1.5 py-0.5 text-slate-900 font-semibold shadow-sm backdrop-blur-sm'
+    : 'rounded-md bg-slate-950/48 px-1.5 py-0.5 text-white font-medium [text-shadow:0_1px_2px_rgba(0,0,0,0.85)] backdrop-blur-[2px]';
 
   return (
     <>
@@ -99,7 +99,7 @@ export const DesktopGrid: React.FC<DesktopGridProps> = ({
                 e.stopPropagation();
                 onAppContextMenu(app.id, e.clientX, e.clientY);
               }}
-              className="nos-desktop-item nos-desktop-icon-anim group flex w-20 flex-col items-center gap-1 rounded-2xl p-2 text-center hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-[var(--nos-primary)]/60"
+              className="nos-desktop-item nos-desktop-icon-anim group flex w-20 flex-col items-center gap-1 rounded-2xl p-2 text-center hover:bg-[var(--nos-fill-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--nos-primary)]/70"
               title={`${app.name} (Right-click for options)`}
             >
               <span className="nos-icon-badge-wrap">
@@ -123,7 +123,7 @@ export const DesktopGrid: React.FC<DesktopGridProps> = ({
               onDoubleClick={() => {
                 if (!isMobile) onOpenApp('webapp', { webappPkgId: pkg.id });
               }}
-              className="nos-desktop-item nos-desktop-icon-anim group flex w-20 flex-col items-center gap-1 rounded-2xl p-2 text-center hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-[var(--nos-primary)]/60"
+              className="nos-desktop-item nos-desktop-icon-anim group flex w-20 flex-col items-center gap-1 rounded-2xl p-2 text-center hover:bg-[var(--nos-fill-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--nos-primary)]/70"
               title={`${pkg.name} (Wrapped PWA)`}
             >
               <span
@@ -156,8 +156,8 @@ export const DesktopGrid: React.FC<DesktopGridProps> = ({
                     onSelectPath(entry.path);
                     onSetMenu({ x: e.clientX, y: e.clientY, entry });
                   }}
-                  className={`nos-desktop-item group flex w-20 flex-col items-center gap-1 rounded-2xl p-2 text-center transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--nos-primary)]/60 ${
-                    isSel ? 'bg-[var(--nos-primary)]/25 ring-1 ring-[var(--nos-primary)]/60' : 'hover:bg-white/10'
+                  className={`nos-desktop-item group flex w-20 flex-col items-center gap-1 rounded-2xl p-2 text-center transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--nos-primary)]/70 ${
+                    isSel ? 'bg-[var(--nos-primary)]/28 ring-1 ring-[var(--nos-primary)]/70' : 'hover:bg-[var(--nos-fill-hover)]'
                   }`}
                   title={`${entry.name} (${entry.path})`}
                 >

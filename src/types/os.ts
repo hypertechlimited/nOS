@@ -1,4 +1,4 @@
-import type { MotionExpression, SpringPresetId } from '../lib/physics';
+import type { MotionEmotion, MotionExpression, SpringPresetId } from '../lib/physics';
 
 export type ThemeId =
   | 'liquid'
@@ -14,6 +14,8 @@ export type GlassMode = 'clear' | 'balanced' | 'solid';
 export type SeedMode = 'theme' | 'wallpaper' | 'custom';
 export type SoundPack = 'crystal' | 'minimal' | 'retro';
 export type LayoutMode = 'desktop' | 'tablet' | 'mobile';
+export type ShellProfile = 'hybrid' | 'macos' | 'ipados' | 'windows' | 'harmony' | 'linux';
+export type ContinuityTarget = 'desktop' | 'tablet' | 'mobile';
 
 export type AppId =
   | 'files'
@@ -42,7 +44,8 @@ export type AppId =
   | 'remote'
   | 'devstudio'
   | 'webapp'
-  | 'browser';
+  | 'browser'
+  | 'security';
 
 export type AvatarPresetId = 'orbit' | 'prism' | 'aurora' | 'lotus' | 'bot' | 'wave';
 
@@ -68,7 +71,12 @@ export type SnapZone =
   | 'top-left'
   | 'top-right'
   | 'bottom-left'
-  | 'bottom-right';
+  | 'bottom-right'
+  | 'left-60'
+  | 'right-40'
+  | 'left-third'
+  | 'center-third'
+  | 'right-third';
 
 export type SnapPreviewZone = Exclude<SnapZone, 'none'> | 'maximize' | null;
 
@@ -204,6 +212,41 @@ export const DEFAULT_ACCESSIBILITY_SETTINGS: AccessibilitySettings = {
   boldText: false,
 };
 
+export type WindowAnimationPreset = 'spring' | 'glass' | 'minimal' | 'instant';
+export type WindowCloseAnimation = 'genie' | 'scale';
+export type FontSizePreset = 'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'xxl';
+export type AgentSecurityPreset = 'locked_down' | 'guided' | 'developer';
+
+export interface AppFontSizes {
+  terminal: number;
+  editor: number;
+  reader: number;
+}
+
+export interface AgentSecurityPolicy {
+  readOnlySafeMode: boolean;
+  allowedTools: Record<string, boolean>;
+  vfsPathLocks: string[];
+  redactSecrets: boolean;
+  autoLockMinutes: number;
+  securityPreset: AgentSecurityPreset;
+}
+
+export const DEFAULT_APP_FONT_SIZES: AppFontSizes = {
+  terminal: 12,
+  editor: 13,
+  reader: 14,
+};
+
+export const DEFAULT_AGENT_SECURITY_POLICY: AgentSecurityPolicy = {
+  readOnlySafeMode: true,
+  allowedTools: {},
+  vfsPathLocks: ['home:/Documents', 'home:/Notes', 'home:/Downloads'],
+  redactSecrets: true,
+  autoLockMinutes: 15,
+  securityPreset: 'guided',
+};
+
 export const CURRENT_SETTINGS_VERSION = 3;
 
 export interface UserSettings {
@@ -226,12 +269,29 @@ export interface UserSettings {
   seedMode?: SeedMode;
   seedColor?: string;
   motionExpression?: MotionExpression;
+  motionEmotion?: MotionEmotion;
   motionSpeed?: number;
   brightness?: number;
   nightLight?: boolean;
   nightLightStrength?: number;
   doNotDisturb?: boolean;
   uiScale?: number;
+  fontSizePreset?: FontSizePreset;
+  appFontSizes?: AppFontSizes;
+  windowAnimation?: WindowAnimationPreset;
+  windowCloseAnimation?: WindowCloseAnimation;
+  powerProfile?: KernelPowerProfile;
+  ecoAutoMinimalMotion?: boolean;
+  ecoReduceBlur?: boolean;
+  ecoAutoHibernateIdle?: boolean;
+  autoRestoreBalancedOnAC?: boolean;
+  autoEcoEnabled?: boolean;
+  autoEcoThresholdPercent?: number;
+  collapsedControlGroups?: string[];
+  collapsedSettingsSidebar?: boolean;
+  dockAutoCollapse?: boolean;
+  focusTopBar?: boolean;
+  agentSecurity?: AgentSecurityPolicy;
   mouse?: MouseSettings;
   keyboard?: KeyboardSettings;
   printer?: PrinterSettings;
@@ -241,6 +301,10 @@ export interface UserSettings {
   showDockTrash?: boolean;
   animateIcons?: boolean;
   colorScheme?: 'auto' | 'light' | 'dark';
+  shellProfile?: ShellProfile;
+  stageManagerEnabled?: boolean;
+  autoTilingEnabled?: boolean;
+  continuityTarget?: ContinuityTarget;
 }
 
 export const DEFAULT_WEATHER: WeatherSettings = {
@@ -290,6 +354,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   fluidLighting: true,
   physicsPreset: 'expressive',
   motionExpression: 'expressive',
+  motionEmotion: 'focused',
   motionSpeed: 1,
   seedMode: 'theme',
   avatar: DEFAULT_AVATAR,
@@ -308,6 +373,10 @@ export const DEFAULT_SETTINGS: UserSettings = {
   showDockTrash: true,
   animateIcons: true,
   colorScheme: 'auto',
+  shellProfile: 'hybrid',
+  stageManagerEnabled: false,
+  autoTilingEnabled: false,
+  continuityTarget: 'desktop',
 };
 
 export interface RecentFileEntry {
@@ -391,6 +460,16 @@ export type AppPermission =
 
 export type AgentSessionStatus = 'idle' | 'requesting' | 'active' | 'paused';
 export type AgentScope = 'read' | 'write' | 'control';
+export type AgentAuditOutcome =
+  | 'granted'
+  | 'denied'
+  | 'blocked'
+  | 'paused'
+  | 'resumed'
+  | 'stopped'
+  | 'expired'
+  | 'redacted'
+  | 'locked';
 
 export interface AgentSessionRequest {
   id: string;
@@ -398,13 +477,28 @@ export interface AgentSessionRequest {
   source: 'mcp' | 'workflow' | 'remote';
   scope: AgentScope;
   toolName?: string;
+  targetPath?: string;
   summary: string;
   ttlSeconds: number;
   requestedAt: number;
 }
 
+export interface AgentAuditEntry {
+  id: string;
+  actor: string;
+  source: 'mcp' | 'workflow' | 'remote';
+  scope: AgentScope;
+  toolName?: string;
+  targetPath?: string;
+  outcome: AgentAuditOutcome;
+  detail: string;
+  ts: number;
+}
+
 export interface AgentBrokerState {
   status: AgentSessionStatus;
+  sessionLocked: boolean;
+  policy: AgentSecurityPolicy;
   activeSession: {
     id: string;
     actor: string;
@@ -413,17 +507,10 @@ export interface AgentBrokerState {
     grantedAt: number;
     expiresAt: number;
     pauseReason?: string;
+    lockedPaths?: string[];
   } | null;
   pendingRequest: AgentSessionRequest | null;
-  history: Array<{
-    id: string;
-    actor: string;
-    source: 'mcp' | 'workflow' | 'remote';
-    scope: AgentScope;
-    outcome: 'granted' | 'denied' | 'paused' | 'resumed' | 'stopped' | 'expired';
-    detail: string;
-    ts: number;
-  }>;
+  history: AgentAuditEntry[];
 }
 
 export interface NativeServiceDescriptor {
@@ -504,6 +591,7 @@ export interface HalCapabilitiesSnapshot {
 
 export interface WindowLaunchArgs {
   path?: string;
+  openFilePath?: string;
   tab?: string;
   search?: string;
   coords?: {
@@ -535,6 +623,7 @@ export interface WindowState {
   minimized: boolean;
   maximized: boolean;
   snapped: SnapZone;
+  workspace?: number;
   openedAt: number;
   lastFocusedAt: number;
   crashCount: number;
@@ -561,6 +650,7 @@ export interface OsNotificationItem {
 export interface WindowManagerBridge {
   windows: WindowState[];
   focusedId: string | null;
+  activeWorkspace?: number;
   healthMap: Record<string, WindowHealthEntry>;
   workspaceSize: { width: number; height: number };
   longTaskCount: number;
@@ -568,6 +658,7 @@ export interface WindowManagerBridge {
   swUpdateReady: boolean;
   swVersion: string | null;
   focusWindow: (id: string) => void;
+  switchWorkspace?: (ws: number) => void;
   closeWindow: (id: string) => void;
   restartWindow: (id: string) => void;
   resetWindowBounds: (id: string) => void;
@@ -614,7 +705,7 @@ export type McpToolSafety = 'read' | 'write';
 
 export interface McpToolSpec {
   name: string;
-  connectorId: 'mcp-vfs' | 'mcp-system' | 'mcp-workspace';
+  connectorId: 'mcp-vfs' | 'mcp-system' | 'mcp-workspace' | 'mcp-security';
   description: string;
   safety: McpToolSafety;
   inputSchema: Record<string, unknown>;
@@ -781,6 +872,7 @@ export interface DesktopWidgetConfig {
   x: number;
   y: number;
   size?: 'sm' | 'md';
+  collapsed?: boolean;
 }
 
 // ---- Advanced nOS Kernel Primitives ----
@@ -809,6 +901,7 @@ export type KernelSyscallName =
   | 'sys_write'
   | 'sys_spawn'
   | 'sys_kill'
+  | 'sys_renice'
   | 'sys_ipc_send'
   | 'sys_mem_alloc'
   | 'sys_mem_free'
@@ -884,6 +977,22 @@ export interface KernelEfficiencySummary {
 
 // ---- Wrapped PWA Packages (nOS Native SDK / Dev Studio) ----
 
+export interface PwaProbeReport {
+  url: string;
+  finalUrl: string;
+  reachable: boolean;
+  status: number;
+  embeddable: boolean;
+  xFrameOptions: string | null;
+  frameAncestors: string | null;
+  manifestUrl: string | null;
+  manifestScore: number | null;
+  manifestName: string | null;
+  hasServiceWorkerHint: boolean;
+  issues: string[];
+  checkedAt: number;
+}
+
 export interface WrappedPwaPackage {
   id: string;
   name: string;
@@ -891,14 +1000,26 @@ export interface WrappedPwaPackage {
   description: string;
   version: string;
   accent: string;
-  mode: 'html' | 'url';
+  mode: 'html' | 'url' | 'bundle';
+  format?: 'nospkg/v1' | 'nospkg/v2';
   html?: string;
   url?: string;
+  entryPoint?: string;
+  bundleFileCount?: number;
+  bundleSizeBytes?: number;
+  serverHosted?: boolean;
+  integrityHash?: string;
+  windowOverlay?: boolean;
+  compatShim?: boolean;
+  fileHandlers?: Array<{ action: string; accept: Record<string, string[]> }>;
+  shortcuts?: Array<{ name: string; url: string }>;
+  pwaReport?: PwaProbeReport;
   capabilities: KernelCapability[];
   manifestJson?: string;
   installedAt: number;
   updatedAt: number;
 }
+
 
 
 

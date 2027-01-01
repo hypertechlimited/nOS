@@ -451,6 +451,16 @@ class NativeServiceKernel {
     return { ticks: this.schedulerTicks, activeCount };
   }
 
+  reniceProcess(pid: number, priority: number): { ok: boolean; priority?: number; reason?: string } {
+    const proc = this.processes.get(pid);
+    if (!proc) return { ok: false, reason: `Process PID ${pid} not found.` };
+    const clamped = Math.max(0, Math.min(20, Math.round(priority)));
+    proc.priority = clamped;
+    this.recordSyscall('sys_renice', proc.appId || proc.name, { pid, priority: clamped }, 'ok', 0.3);
+    this.emit();
+    return { ok: true, priority: clamped };
+  }
+
   getSchedulerTicks(): number {
     return this.schedulerTicks;
   }

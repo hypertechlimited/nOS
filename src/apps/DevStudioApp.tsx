@@ -1,20 +1,33 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   CheckCircle2,
   Code2,
   Download,
+  FolderUp,
   Globe,
   Package,
   Play,
   Plus,
-  RefreshCw,
+  Search,
   Shield,
-  Sparkles,
   Trash2,
   TriangleAlert,
+  Upload,
 } from 'lucide-react';
-import type { AppRuntimeProps, KernelCapability, WrappedPwaPackage } from '../types/os';
+import { AtomWorkspace } from '../components/devstudio/AtomWorkspace';
+import {
+  ATOM_PROJECT_TEMPLATES,
+  compileProjectToHtml,
+  type AtomProjectTemplate,
+  type VirtualProjectFile,
+} from '../components/devstudio/atomProjects';
+import type {
+  AppRuntimeProps,
+  KernelCapability,
+  PwaProbeReport,
+  WrappedPwaPackage,
+} from '../types/os';
 import { isLightTheme } from '../lib/themes';
 import {
   buildGeneratedServiceWorker,
@@ -22,126 +35,31 @@ import {
   slugifyAppId,
   validatePwaManifest,
 } from '../lib/pwaManifestValidator';
+import {
+  analyzeImportedBundle,
+  base64ToUint8,
+  buildZipArchive,
+  guessMimeType,
+  importFolderFileList,
+  parseNosPkgFile,
+  parseZipArchive,
+  uint8ToBase64,
+  type ImportedBundleSummary,
+} from '../lib/bundleImporter';
 import { pwaStore } from '../services/pwaStore';
 import {
+  NOS_RPC_METHODS,
   NOS_SDK_VERSION,
+  generateNosCompatScript,
+  generateNosSdkTypesDts,
+} from '../sdk/index';
+import {
+  createBridgeNonce,
   generateNosSdkClientScript,
   handleNosSdkRequest,
   injectNosSdkIntoHtml,
   type NosSdkBridgeRequest,
 } from '../services/nosSdk';
-
-interface TemplateDef {
-  id: string;
-  name: string;
-  accent: string;
-  description: string;
-  html: string;
-}
-
-const TEMPLATES: TemplateDef[] = [
-  {
-    id: 'notes-pwa',
-    name: 'Soft Notes PWA',
-    accent: '#4f86f7',
-    description: 'Persistent note card using nOS.storage & live theme sync',
-    html: `<!doctype html>
-<html>
-<head>
-<meta charset="utf-8" />
-<style>
-  * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
-  body { margin: 0; padding: 20px; min-height: 100vh; }
-  .card { max-width: 520px; margin: 0 auto; padding: 18px; border-radius: 18px; background: var(--nos-surface); border: 1px solid var(--nos-border); }
-  h1 { margin: 0 0 6px; font-size: 18px; }
-  p { margin: 0 0 12px; color: var(--nos-muted); font-size: 12px; }
-  textarea { width: 100%; min-height: 160px; padding: 12px; border-radius: 12px; border: 1px solid var(--nos-border); background: transparent; color: var(--nos-text); font-size: 13px; resize: vertical; }
-  .row { display: flex; gap: 8px; margin-top: 10px; }
-  button { padding: 8px 14px; border-radius: 10px; border: 1px solid var(--nos-border); background: var(--nos-primary); color: #fff; font-weight: 600; font-size: 12px; cursor: pointer; }
-  button.sec { background: transparent; color: var(--nos-text); }
-</style>
-</head>
-<body>
-  <div class="card">
-    <h1>Soft Notes PWA</h1>
-    <p>Powered by nOS Native SDK — automatically adapts to Light & Dark mode.</p>
-    <textarea id="note" placeholder="Write something…"></textarea>
-    <div class="row">
-      <button id="save">Save to nOS Storage</button>
-      <button class="sec" id="kstat">Check Kernel Status</button>
-    </div>
-    <p id="out" style="margin-top:10px;font-family:monospace;"></p>
-  </div>
-  <script>
-    const note = document.getElementById('note');
-    const out = document.getElementById('out');
-    nOS.storage.get('draft').then((v) => { if (v) note.value = v; }).catch(() => {});
-    document.getElementById('save').onclick = async () => {
-      await nOS.storage.set('draft', note.value);
-      await nOS.notify('Note saved via nOS SDK!', 'success');
-      out.textContent = 'Saved ' + note.value.length + ' chars.';
-    };
-    document.getElementById('kstat').onclick = async () => {
-      const s = await nOS.kernel.status();
-      out.textContent = JSON.stringify(s);
-    };
-  </script>
-</body>
-</html>`,
-  },
-  {
-    id: 'ipc-pulse',
-    name: 'Kernel IPC Tester',
-    accent: '#2ea98c',
-    description: 'Send live IPC messages & query kernel memory pages',
-    html: `<!doctype html>
-<html>
-<head>
-<meta charset="utf-8" />
-<style>
-  body { margin: 0; padding: 20px; font-family: system-ui, sans-serif; }
-  .card { max-width: 500px; margin: 0 auto; padding: 18px; border-radius: 18px; background: var(--nos-surface); border: 1px solid var(--nos-border); }
-  button { padding: 8px 14px; border-radius: 10px; border: none; background: var(--nos-primary); color: #fff; font-weight: 600; cursor: pointer; margin-right: 6px; }
-  pre { margin-top: 12px; padding: 10px; border-radius: 10px; border: 1px solid var(--nos-border); font-size: 11px; overflow: auto; }
-</style>
-</head>
-<body>
-  <div class="card">
-    <h2 style="margin:0 0 8px;font-size:17px;">nOS IPC Bridge</h2>
-    <button id="send">Emit IPC Event</button>
-    <button id="stat">Refresh Kernel</button>
-    <pre id="log">Ready…</pre>
-  </div>
-  <script>
-    const log = document.getElementById('log');
-    document.getElementById('send').onclick = async () => {
-      const res = await nOS.ipc.send('studio.demo', { ping: Date.now() });
-      log.textContent = 'IPC Sent:\n' + JSON.stringify(res, null, 2);
-    };
-    document.getElementById('stat').onclick = async () => {
-      const res = await nOS.kernel.status();
-      log.textContent = 'Kernel Snapshot:\n' + JSON.stringify(res, null, 2);
-    };
-  </script>
-</body>
-</html>`,
-  },
-  {
-    id: 'blank',
-    name: 'Blank nOS App',
-    accent: '#7f78e8',
-    description: 'Clean minimal starter with SDK bootstrap',
-    html: `<!doctype html>
-<html>
-<head><meta charset="utf-8"><style>body{margin:0;padding:24px;font-family:system-ui,sans-serif;}h1{margin:0 0 8px;font-size:20px;}</style></head>
-<body>
-  <h1>Hello from nOS SDK</h1>
-  <p style="color:var(--nos-muted);font-size:13px;">Edit HTML, CSS, or JS on the left and wrap this project as a native nOS app.</p>
-  <button onclick="nOS.notify('Hello from wrapped PWA!', 'info')" style="padding:8px 14px;border-radius:10px;border:none;background:var(--nos-primary);color:#fff;cursor:pointer;">Test Notification</button>
-</body>
-</html>`,
-  },
-];
 
 const ALL_CAPS: KernelCapability[] = [
   'storage',
@@ -155,8 +73,7 @@ const ALL_CAPS: KernelCapability[] = [
   'vfs:write',
 ];
 
-function downloadTextFile(filename: string, content: string, mime = 'text/plain;charset=utf-8') {
-  const blob = new Blob([content], { type: mime });
+function downloadBlobFile(filename: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -165,22 +82,49 @@ function downloadTextFile(filename: string, content: string, mime = 'text/plain;
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-type StudioTab = 'editor' | 'wrapper' | 'installed' | 'docs';
+function downloadTextFile(filename: string, content: string, mime = 'text/plain;charset=utf-8') {
+  downloadBlobFile(filename, new Blob([content], { type: mime }));
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+type StudioTab = 'editor' | 'import' | 'wrapper' | 'installed' | 'docs';
 
 export const DevStudioApp: React.FC<AppRuntimeProps> = ({
+  isFocused,
+  args,
   settings,
   notify,
   openApp,
   onTitleChange,
 }) => {
   const [tab, setTab] = useState<StudioTab>('editor');
+  const [activeTemplateId, setActiveTemplateId] = useState<string>(ATOM_PROJECT_TEMPLATES[0].id);
+  const [projectFiles, setProjectFiles] = useState<VirtualProjectFile[]>(() =>
+    ATOM_PROJECT_TEMPLATES[0].files.map((f) => ({ ...f }))
+  );
   const [appName, setAppName] = useState('Soft Notes PWA');
   const [shortName, setShortName] = useState('SoftNotes');
   const [version, setVersion] = useState('1.0.0');
   const [accent, setAccent] = useState('#4f86f7');
   const [wrapMode, setWrapMode] = useState<'html' | 'url'>('html');
   const [externalUrl, setExternalUrl] = useState('https://');
-  const [code, setCode] = useState(TEMPLATES[0].html);
+  const [windowOverlay, setWindowOverlay] = useState(true);
+  const [compatShim, setCompatShim] = useState(true);
+  const code = useMemo(() => compileProjectToHtml(projectFiles), [projectFiles]);
+  const setCode = useCallback((html: string) => {
+    setProjectFiles((prev) => {
+      const idx = prev.findIndex((f) => f.path === 'index.html');
+      if (idx >= 0) {
+        return prev.map((f, i) => (i === idx ? { ...f, content: html, dirty: false } : f));
+      }
+      return [{ path: 'index.html', content: html, dirty: false }, ...prev];
+    });
+  }, []);
   const [caps, setCaps] = useState<KernelCapability[]>(['storage', 'notify', 'ipc:send', 'kernel:read']);
   const [manifestJson, setManifestJson] = useState(() =>
     JSON.stringify(
@@ -192,6 +136,7 @@ export const DevStudioApp: React.FC<AppRuntimeProps> = ({
         start_url: './index.html',
         scope: './',
         display: 'standalone',
+        display_override: ['window-controls-overlay', 'standalone'],
         theme_color: '#4f86f7',
         background_color: '#121826',
         icons: [
@@ -207,7 +152,15 @@ export const DevStudioApp: React.FC<AppRuntimeProps> = ({
   const [installed, setInstalled] = useState<WrappedPwaPackage[]>(() => pwaStore.list());
   const [previewKey, setPreviewKey] = useState(0);
   const [logs, setLogs] = useState<Array<{ ts: number; dir: 'in' | 'out' | 'err'; method: string; detail: string }>>([]);
+  const [importedBundle, setImportedBundle] = useState<ImportedBundleSummary | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const [probeBusy, setProbeBusy] = useState(false);
+  const [probeReport, setProbeReport] = useState<PwaProbeReport | null>(null);
+  const [dragActive, setDragActive] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const nonceRef = useRef<string>(createBridgeNonce());
+  const zipInputRef = useRef<HTMLInputElement | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
 
   const scheme: 'light' | 'dark' = isLightTheme(settings.theme) ? 'light' : 'dark';
 
@@ -226,7 +179,8 @@ export const DevStudioApp: React.FC<AppRuntimeProps> = ({
   useEffect(() => {
     const onMessage = async (ev: MessageEvent) => {
       const data = ev.data as NosSdkBridgeRequest | undefined;
-      if (!data || typeof data !== 'object' || !data.__nosSdk) return;
+      if (!data || typeof data !== 'object') return;
+      if (!data.__nosSdk && data.jsonrpc !== '2.0' && data.type !== 'nos-plugin-rpc') return;
       if (ev.source !== iframeRef.current?.contentWindow) return;
       const appId = slugifyAppId(appName);
       const reply = await handleNosSdkRequest(data, {
@@ -235,6 +189,7 @@ export const DevStudioApp: React.FC<AppRuntimeProps> = ({
         theme: settings.theme,
         scheme,
         capabilities: caps,
+        expectedNonce: nonceRef.current,
         notify: (msg, level) => notify(msg, level, 'devstudio'),
         onLog: (entry) => setLogs((prev) => [{ ts: Date.now(), ...entry }, ...prev].slice(0, 30)),
       });
@@ -246,22 +201,30 @@ export const DevStudioApp: React.FC<AppRuntimeProps> = ({
 
   const validation = useMemo(() => validatePwaManifest(manifestJson), [manifestJson]);
   const previewSrcDoc = useMemo(
-    () => injectNosSdkIntoHtml(code, { appId: slugifyAppId(appName), theme: settings.theme, scheme }),
-    [code, appName, settings.theme, scheme]
+    () =>
+      injectNosSdkIntoHtml(code, {
+        appId: slugifyAppId(appName),
+        theme: settings.theme,
+        scheme,
+        nonce: nonceRef.current,
+        includeCompat: compatShim,
+      }),
+    [code, appName, settings.theme, scheme, compatShim]
   );
 
   const toggleCap = (c: KernelCapability) => {
     setCaps((prev) => (prev.includes(c) ? prev.filter((x) => x !== c) : [...prev, c]));
   };
 
-  const applyTemplate = (tpl: TemplateDef) => {
+  const applyProjectTemplate = (tpl: AtomProjectTemplate) => {
+    setActiveTemplateId(tpl.id);
+    setProjectFiles(tpl.files.map((f) => ({ ...f, dirty: false })));
     setAppName(tpl.name);
     setShortName(tpl.name.replace(/\s+/g, '').slice(0, 12));
     setAccent(tpl.accent);
     setWrapMode('html');
-    setCode(tpl.html);
     setPreviewKey((k) => k + 1);
-    notify(`Loaded template "${tpl.name}"`, 'info', 'devstudio');
+    notify(`Loaded project "${tpl.name}" (${tpl.files.length} files)`, 'info', 'devstudio');
   };
 
   const handleInstallWrapped = () => {
@@ -278,8 +241,14 @@ export const DevStudioApp: React.FC<AppRuntimeProps> = ({
       version: version.trim() || '1.0.0',
       accent,
       mode: wrapMode,
+      format: 'nospkg/v1',
       html: wrapMode === 'html' ? code : undefined,
       url: wrapMode === 'url' ? externalUrl.trim() : undefined,
+      windowOverlay,
+      compatShim,
+      fileHandlers: validation.normalized.file_handlers,
+      shortcuts: validation.normalized.shortcuts,
+      pwaReport: wrapMode === 'url' ? probeReport || undefined : undefined,
       capabilities: caps,
       manifestJson,
       installedAt: Date.now(),
@@ -290,9 +259,238 @@ export const DevStudioApp: React.FC<AppRuntimeProps> = ({
     setTab('installed');
   };
 
-  const exportNosPkg = () => {
+  const handleProbeUrl = async () => {
+    const target = externalUrl.trim();
+    if (!/^https?:\/\//i.test(target)) {
+      notify('Enter a valid http(s):// URL to audit.', 'warning', 'devstudio');
+      return;
+    }
+    setProbeBusy(true);
+    try {
+      const res = await fetch('/api/pwa/probe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'nOS' },
+        body: JSON.stringify({ url: target }),
+      });
+      const json = (await res.json()) as { report?: PwaProbeReport; error?: string };
+      if (!res.ok || !json.report) {
+        throw new Error(json.error || `Probe failed (HTTP ${res.status})`);
+      }
+      setProbeReport(json.report);
+      if (json.report.manifestName) {
+        setAppName(json.report.manifestName);
+        setShortName(json.report.manifestName.slice(0, 12));
+      }
+      notify(
+        json.report.embeddable
+          ? 'URL passed embeddability check!'
+          : 'Site blocks iframe embedding — external tab fallback will be shown.',
+        json.report.embeddable ? 'success' : 'warning',
+        'devstudio'
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Unable to probe URL.', 'error', 'devstudio');
+    } finally {
+      setProbeBusy(false);
+    }
+  };
+
+  const handleImportArchiveOrPkg = useCallback(
+    async (file: File) => {
+      setImportBusy(true);
+      try {
+        if (file.name.endsWith('.json') || file.name.endsWith('.nospkg')) {
+          const text = await file.text();
+          const envelope = parseNosPkgFile(text);
+          if (envelope.mode === 'bundle' && envelope.files && envelope.files.length > 0) {
+            const decoded = envelope.files.map((f) => ({
+              path: f.path,
+              data: base64ToUint8(f.contentBase64),
+              mime: f.mime || guessMimeType(f.path),
+              size: f.size,
+            }));
+            const summary = await analyzeImportedBundle(decoded, envelope.name);
+            setImportedBundle(summary);
+            setAppName(envelope.name);
+            setShortName(envelope.shortName);
+            setVersion(envelope.version);
+            setAccent(envelope.accent);
+            setCaps(envelope.capabilities.filter((c): c is KernelCapability => ALL_CAPS.includes(c as KernelCapability)));
+            notify(`Loaded ${envelope.format} bundle "${envelope.name}" (${decoded.length} files).`, 'success', 'devstudio');
+          } else {
+            setAppName(envelope.name);
+            setShortName(envelope.shortName);
+            setVersion(envelope.version);
+            setAccent(envelope.accent);
+            setWrapMode(envelope.mode === 'url' ? 'url' : 'html');
+            if (envelope.html) setCode(envelope.html);
+            if (envelope.url) setExternalUrl(envelope.url);
+            setCaps(envelope.capabilities.filter((c): c is KernelCapability => ALL_CAPS.includes(c as KernelCapability)));
+            setTab('wrapper');
+            notify(`Imported "${envelope.name}" into PWA Wrapper.`, 'success', 'devstudio');
+          }
+          return;
+        }
+        if (file.name.toLowerCase().endsWith('.zip')) {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          const files = await parseZipArchive(bytes);
+          const summary = await analyzeImportedBundle(files, file.name.replace(/\.zip$/i, ''));
+          setImportedBundle(summary);
+          setAppName(summary.name);
+          setShortName(summary.shortName);
+          setVersion(summary.version);
+          setAccent(summary.accent);
+          notify(`Parsed ZIP "${file.name}" (${summary.files.length} files, ${summary.frameworkHint}).`, 'success', 'devstudio');
+          return;
+        }
+        if (file.name.toLowerCase().endsWith('.html')) {
+          const html = await file.text();
+          setCode(html);
+          setAppName(file.name.replace(/\.html?$/i, ''));
+          setWrapMode('html');
+          setTab('editor');
+          notify(`Loaded "${file.name}" into SDK Editor.`, 'success', 'devstudio');
+          return;
+        }
+        notify('Drop a .zip bundle, .nospkg.json, .html file, or select a project folder.', 'warning', 'devstudio');
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Import failed.', 'error', 'devstudio');
+      } finally {
+        setImportBusy(false);
+      }
+    },
+    [notify, setCode]
+  );
+
+  const handleFolderPick = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setImportBusy(true);
+    try {
+      const summary = await importFolderFileList(files);
+      setImportedBundle(summary);
+      setAppName(summary.name);
+      setShortName(summary.shortName);
+      setVersion(summary.version);
+      setAccent(summary.accent);
+      notify(`Loaded folder (${summary.files.length} files, ${summary.frameworkHint}).`, 'success', 'devstudio');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Folder import failed.', 'error', 'devstudio');
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
+  const handleInstallImportedBundle = async () => {
+    if (!importedBundle) return;
+    setImportBusy(true);
+    try {
+      const appId = slugifyAppId(appName || importedBundle.id);
+      // Inject nos-sdk.js into bundle so the app speaks nOS native RPC immediately
+      const sdkBytes = new TextEncoder().encode(generateNosSdkClientScript(appId, { includeCompat: compatShim }));
+      const filesWithSdk = [
+        ...importedBundle.files.filter((f) => f.path !== 'nos-sdk.js').map((f) => {
+          if (f.path === importedBundle.entryPoint) {
+            const rawHtml = new TextDecoder('utf-8').decode(f.data);
+            const injected = rawHtml.includes('nos-sdk.js')
+              ? rawHtml
+              : injectNosSdkIntoHtml(rawHtml, {
+                  appId,
+                  theme: settings.theme,
+                  scheme,
+                  includeCompat: compatShim,
+                });
+            const data = new TextEncoder().encode(injected);
+            return { ...f, data, size: data.byteLength };
+          }
+          return f;
+        }),
+        { path: 'nos-sdk.js', data: sdkBytes, mime: 'application/javascript; charset=utf-8', size: sdkBytes.byteLength },
+      ];
+
+      await pwaStore.putBundleFiles(appId, filesWithSdk);
+
+      // Upload to confined server bundle host when signed in & within upload budget
+      let serverHosted = false;
+      const totalBytes = filesWithSdk.reduce((s, f) => s + f.size, 0);
+      if (totalBytes <= 10 * 1024 * 1024) {
+        const res = await fetch(`/api/pwa/bundles/${encodeURIComponent(appId)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'nOS' },
+          body: JSON.stringify({
+            files: filesWithSdk.map((f) => ({
+              path: f.path,
+              contentBase64: uint8ToBase64(f.data),
+            })),
+          }),
+        }).catch(() => null);
+        if (res && res.ok) serverHosted = true;
+      }
+
+      const pkg: WrappedPwaPackage = {
+        id: appId,
+        name: appName.trim() || importedBundle.name,
+        shortName: (shortName || importedBundle.shortName).slice(0, 16),
+        description: importedBundle.description,
+        version: version.trim() || importedBundle.version,
+        accent,
+        mode: 'bundle',
+        format: 'nospkg/v2',
+        entryPoint: importedBundle.entryPoint,
+        bundleFileCount: filesWithSdk.length,
+        bundleSizeBytes: totalBytes,
+        serverHosted,
+        integrityHash: importedBundle.integrityHash,
+        windowOverlay,
+        compatShim,
+        capabilities: caps,
+        manifestJson: importedBundle.manifestJson,
+        installedAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      pwaStore.install(pkg);
+      notify(
+        `Installed "${pkg.name}" (${serverHosted ? 'hosted multi-file runtime' : 'local IndexedDB bundle'}).`,
+        'success',
+        'devstudio'
+      );
+      setTab('installed');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not install bundle.', 'error', 'devstudio');
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
+  const exportNosPkg = async () => {
+    const id = slugifyAppId(appName);
+    if (importedBundle && tab === 'import') {
+      const envelope = buildNosPkgEnvelope({
+        id,
+        name: appName,
+        shortName,
+        description: importedBundle.description,
+        version,
+        accent,
+        mode: 'bundle',
+        entryPoint: importedBundle.entryPoint,
+        files: importedBundle.files.map((f) => ({
+          path: f.path,
+          mime: f.mime,
+          size: f.size,
+          contentBase64: uint8ToBase64(f.data),
+        })),
+        integrityHash: importedBundle.integrityHash,
+        windowOverlay,
+        compatShim,
+        capabilities: caps,
+        manifestJson: importedBundle.manifestJson || manifestJson,
+      });
+      downloadTextFile(`${envelope.id}.nospkg.json`, JSON.stringify(envelope, null, 2), 'application/json');
+      notify(`Exported ${envelope.id}.nospkg.json (nospkg/v2)`, 'success', 'devstudio');
+      return;
+    }
     const envelope = buildNosPkgEnvelope({
-      id: slugifyAppId(appName),
+      id,
       name: appName,
       shortName,
       version,
@@ -300,6 +498,8 @@ export const DevStudioApp: React.FC<AppRuntimeProps> = ({
       mode: wrapMode,
       html: code,
       url: externalUrl,
+      windowOverlay,
+      compatShim,
       capabilities: caps,
       manifestJson,
     });
@@ -307,13 +507,79 @@ export const DevStudioApp: React.FC<AppRuntimeProps> = ({
     notify(`Exported ${envelope.id}.nospkg.json`, 'success', 'devstudio');
   };
 
-  const exportStandaloneBundle = () => {
+  const exportStarterKitZip = () => {
     const id = slugifyAppId(appName);
-    downloadTextFile('manifest.webmanifest', JSON.stringify(validation.normalized, null, 2), 'application/manifest+json');
-    downloadTextFile('sw.js', buildGeneratedServiceWorker(id), 'text/javascript');
-    downloadTextFile('nos-sdk.js', generateNosSdkClientScript(id), 'text/javascript');
-    downloadTextFile('index.html', code.includes('nos-sdk.js') ? code : code.replace('</head>', '<script src="./nos-sdk.js"></script>\n</head>'), 'text/html');
-    notify('Downloaded standalone PWA files (manifest, sw.js, nos-sdk.js, index.html).', 'success', 'devstudio');
+    const enc = new TextEncoder();
+    const zipBytes = buildZipArchive([
+      {
+        path: 'package.json',
+        data: enc.encode(
+          JSON.stringify(
+            {
+              name: id,
+              version: version || '1.0.0',
+              type: 'module',
+              scripts: { dev: 'vite', build: 'vite build' },
+              devDependencies: { typescript: '^5.8.0', vite: '^6.0.0' },
+            },
+            null,
+            2
+          )
+        ),
+      },
+      {
+        path: 'nos.app.json',
+        data: enc.encode(
+          JSON.stringify(
+            {
+              id,
+              name: appName,
+              shortName,
+              version,
+              accent,
+              windowOverlay,
+              compatShim,
+              capabilities: caps,
+              entryPoint: 'index.html',
+            },
+            null,
+            2
+          )
+        ),
+      },
+      {
+        path: 'manifest.webmanifest',
+        data: enc.encode(JSON.stringify(validation.normalized, null, 2)),
+      },
+      {
+        path: 'public/sw.js',
+        data: enc.encode(buildGeneratedServiceWorker(id)),
+      },
+      {
+        path: 'public/nos-sdk.js',
+        data: enc.encode(generateNosSdkClientScript(id, { includeCompat: compatShim })),
+      },
+      {
+        path: 'src/nos-sdk.d.ts',
+        data: enc.encode(generateNosSdkTypesDts()),
+      },
+      {
+        path: 'index.html',
+        data: enc.encode(
+          `<!doctype html>\n<html lang="en">\n<head>\n  <meta charset="utf-8" />\n  <meta name="viewport" content="width=device-width,initial-scale=1" />\n  <title>${appName}</title>\n  <link rel="manifest" href="./manifest.webmanifest" />\n  <script src="./nos-sdk.js"></script>\n</head>\n<body>\n  <div id="app"></div>\n  <script type="module" src="./src/main.ts"></script>\n</body>\n</html>\n`
+        ),
+      },
+      {
+        path: 'src/main.ts',
+        data: enc.encode(
+          `const root = document.getElementById('app')!;\nroot.innerHTML = '<h1>${appName}</h1><p>Running on ' + (window.nOS?.runtime || 'web') + '</p>';\nwindow.nOS?.notify('Starter app booted!', 'success');\n`
+        ),
+      },
+    ]);
+    const copy = new Uint8Array(zipBytes.byteLength);
+    copy.set(zipBytes);
+    downloadBlobFile(`${id}-nos-starter.zip`, new Blob([copy], { type: 'application/zip' }));
+    notify(`Downloaded ${id}-nos-starter.zip`, 'success', 'devstudio');
   };
 
   return (
@@ -323,13 +589,14 @@ export const DevStudioApp: React.FC<AppRuntimeProps> = ({
         style={{ background: 'var(--nos-fill)', borderColor: 'var(--nos-border)' }}
         className="flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2"
       >
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           {(
             [
               ['editor', 'SDK Editor', Code2],
+              ['import', 'Import App', FolderUp],
               ['wrapper', 'PWA Wrapper', Package],
               ['installed', `Installed (${installed.length})`, Globe],
-              ['docs', 'SDK API', BookOpen],
+              ['docs', 'SDK & CLI', BookOpen],
             ] as const
           ).map(([id, label, Icon]) => {
             const active = tab === id;
@@ -353,11 +620,18 @@ export const DevStudioApp: React.FC<AppRuntimeProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5">
-          <button type="button" onClick={exportNosPkg} className="nos-btn px-2.5 py-1 text-[11px]">
+          <button type="button" onClick={() => void exportNosPkg()} className="nos-btn px-2.5 py-1 text-[11px]">
             <Download className="h-3.5 w-3.5" />
             .nospkg
           </button>
-          <button type="button" onClick={handleInstallWrapped} className="nos-btn nos-btn-primary px-2.5 py-1 text-[11px]">
+          <button
+            type="button"
+            onClick={() => {
+              if (tab === 'import' && importedBundle) void handleInstallImportedBundle();
+              else handleInstallWrapped();
+            }}
+            className="nos-btn nos-btn-primary px-2.5 py-1 text-[11px]"
+          >
             <Plus className="h-3.5 w-3.5" />
             Install to Desktop
           </button>
@@ -367,89 +641,147 @@ export const DevStudioApp: React.FC<AppRuntimeProps> = ({
       {/* Content */}
       <div className="min-h-0 flex-1 overflow-auto">
         {tab === 'editor' && (
-          <div className="grid h-full min-h-[380px] grid-cols-1 lg:grid-cols-2">
-            {/* Editor pane */}
+          <AtomWorkspace
+            files={projectFiles}
+            onFilesChange={setProjectFiles}
+            activeTemplateId={activeTemplateId}
+            onSelectTemplate={applyProjectTemplate}
+            previewSrcDoc={previewSrcDoc}
+            previewKey={previewKey}
+            onRunPreview={() => setPreviewKey((k) => k + 1)}
+            iframeRef={iframeRef}
+            scheme={scheme}
+            logs={logs}
+            onClearLogs={() => setLogs([])}
+            onExportPkg={() => void exportNosPkg()}
+            isFocused={isFocused}
+            initialVfsPath={args?.path}
+            notify={(msg, level) => notify(msg, level ?? 'info', 'devstudio')}
+          />
+        )}
+
+        {tab === 'import' && (
+          <div className="space-y-4 p-4">
+            <input
+              ref={zipInputRef}
+              type="file"
+              accept=".zip,.nospkg,.json,.html"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void handleImportArchiveOrPkg(file);
+                e.target.value = '';
+              }}
+            />
+            <input
+              ref={folderInputRef}
+              type="file"
+              className="hidden"
+              {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
+              onChange={(e) => {
+                void handleFolderPick(e.target.files);
+                e.target.value = '';
+              }}
+            />
+
             <div
-              style={{ borderColor: 'var(--nos-border)' }}
-              className="flex min-h-0 flex-col border-b lg:border-b-0 lg:border-r"
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragActive(true);
+              }}
+              onDragLeave={() => setDragActive(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragActive(false);
+                const file = e.dataTransfer.files?.[0];
+                if (file) void handleImportArchiveOrPkg(file);
+              }}
+              style={{
+                background: dragActive ? 'color-mix(in srgb, var(--nos-primary) 12%, transparent)' : 'var(--nos-fill)',
+                borderColor: dragActive ? 'var(--nos-primary)' : 'var(--nos-border)',
+              }}
+              className="flex flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed p-7 text-center transition"
             >
-              <div className="flex flex-wrap items-center gap-1.5 px-3 py-2">
-                {TEMPLATES.map((tpl) => (
-                  <button
-                    key={tpl.id}
-                    type="button"
-                    onClick={() => applyTemplate(tpl)}
-                    style={{ background: 'var(--nos-fill)', borderColor: 'var(--nos-border)' }}
-                    className="rounded-lg border px-2 py-1 text-[11px] text-[var(--nos-text)] hover:bg-[var(--nos-fill-hover)]"
-                  >
-                    {tpl.name}
-                  </button>
-                ))}
+              <Upload className="h-8 w-8 text-[var(--nos-primary)]" />
+              <div>
+                <h3 className="text-sm font-semibold text-[var(--nos-text)]">Bring Your Codebase</h3>
+                <p className="mt-1 max-w-md text-[11.5px] text-[var(--nos-muted)]">
+                  Drop a built web app <strong>.zip</strong> (Vite, React, Next export, Lovable export), a{' '}
+                  <strong>.nospkg.json</strong> v1/v2 package, or pick a local project <strong>dist/</strong> folder.
+                </p>
               </div>
-              <textarea
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                spellCheck={false}
-                aria-label="App HTML/JS source editor"
-                style={{ background: 'var(--nos-code-bg)', borderColor: 'var(--nos-border)', color: 'var(--nos-text)' }}
-                className="min-h-[240px] flex-1 resize-none border-t p-3 font-mono-tabular text-[11.5px] leading-relaxed outline-none"
-              />
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  disabled={importBusy}
+                  onClick={() => zipInputRef.current?.click()}
+                  className="nos-btn nos-btn-primary px-3 py-1.5 text-[11px]"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  Select ZIP / .nospkg
+                </button>
+                <button
+                  type="button"
+                  disabled={importBusy}
+                  onClick={() => folderInputRef.current?.click()}
+                  className="nos-btn px-3 py-1.5 text-[11px]"
+                >
+                  <FolderUp className="h-3.5 w-3.5" />
+                  Select Build Folder
+                </button>
+              </div>
+            </div>
+
+            {importedBundle && (
               <div
                 style={{ background: 'var(--nos-fill)', borderColor: 'var(--nos-border)' }}
-                className="max-h-28 overflow-y-auto border-t px-3 py-2"
+                className="space-y-3 rounded-2xl border p-4"
               >
-                <div className="mb-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-[var(--nos-muted)]">
-                  <span>SDK Bridge Console ({logs.length})</span>
-                  {logs.length > 0 && (
-                    <button type="button" onClick={() => setLogs([])} className="hover:text-[var(--nos-text)]">Clear</button>
-                  )}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-semibold text-[var(--nos-text)]">{importedBundle.name}</h4>
+                    <div className="mt-0.5 font-mono-tabular text-[11px] text-[var(--nos-muted)]">
+                      {importedBundle.frameworkHint} · {importedBundle.files.length} files ·{' '}
+                      {formatBytes(importedBundle.totalBytes)} · sha256:{importedBundle.integrityHash.slice(0, 12)}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={importBusy}
+                    onClick={() => void handleInstallImportedBundle()}
+                    className="nos-btn nos-btn-primary px-3 py-1.5 text-[11px]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    {importBusy ? 'Installing…' : 'Install as Native App'}
+                  </button>
                 </div>
-                {logs.length === 0 ? (
-                  <div className="text-[11px] text-[var(--nos-muted)]">Interact with the preview to inspect live nOS.* bridge calls.</div>
-                ) : (
-                  <div className="space-y-0.5 font-mono-tabular text-[10.5px]">
-                    {logs.slice(0, 6).map((l, idx) => (
-                      <div key={idx} className="flex gap-2 truncate">
-                        <span className={l.dir === 'err' ? 'text-[var(--nos-text-danger)]' : l.dir === 'out' ? 'text-[var(--nos-text-success)]' : 'text-[var(--nos-primary)]'}>
-                          [{l.dir}]
-                        </span>
-                        <span className="font-semibold text-[var(--nos-text)]">{l.method}</span>
-                        <span className="truncate text-[var(--nos-muted)]">{l.detail}</span>
+
+                {importedBundle.warnings.length > 0 && (
+                  <div className="space-y-1">
+                    {importedBundle.warnings.map((w, i) => (
+                      <div key={i} className="flex items-start gap-1.5 text-[11px] text-amber-300">
+                        <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>{w}</span>
                       </div>
                     ))}
                   </div>
                 )}
-              </div>
-            </div>
 
-            {/* Live Preview pane */}
-            <div className="flex min-h-[280px] flex-col">
-              <div
-                style={{ background: 'var(--nos-fill)', borderColor: 'var(--nos-border)' }}
-                className="flex items-center justify-between border-b px-3 py-2"
-              >
-                <span className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--nos-text)]">
-                  <Sparkles className="h-3.5 w-3.5 text-[var(--nos-primary)]" />
-                  Live Sandbox Preview ({scheme})
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setPreviewKey((k) => k + 1)}
-                  className="nos-btn px-2 py-1 text-[11px]"
-                >
-                  <RefreshCw className="h-3 w-3" />
-                  Run
-                </button>
+                <div className="max-h-40 overflow-y-auto rounded-xl border border-[var(--nos-border)] bg-black/20 p-2.5 font-mono-tabular text-[10.5px]">
+                  {importedBundle.files.slice(0, 40).map((f) => (
+                    <div key={f.path} className="flex items-center justify-between gap-3 py-0.5 text-[var(--nos-muted)]">
+                      <span className="truncate text-[var(--nos-text)]">{f.path}</span>
+                      <span className="shrink-0">{formatBytes(f.size)}</span>
+                    </div>
+                  ))}
+                  {importedBundle.files.length > 40 && (
+                    <div className="pt-1 text-[var(--nos-muted)]">
+                      …and {importedBundle.files.length - 40} more files
+                    </div>
+                  )}
+                </div>
               </div>
-              <iframe
-                key={previewKey}
-                ref={iframeRef}
-                title="Dev Studio Live Preview"
-                srcDoc={previewSrcDoc}
-                sandbox="allow-scripts allow-forms allow-modals"
-                className="flex-1 border-0"
-              />
-            </div>
+            )}
           </div>
         )}
 
@@ -500,7 +832,7 @@ export const DevStudioApp: React.FC<AppRuntimeProps> = ({
                   </label>
                 </div>
 
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
                     onClick={() => setWrapMode('html')}
@@ -518,22 +850,76 @@ export const DevStudioApp: React.FC<AppRuntimeProps> = ({
                 </div>
 
                 {wrapMode === 'url' && (
-                  <label className="block space-y-1">
-                    <span className="text-[11px] text-[var(--nos-muted)]">PWA Start URL (https://)</span>
-                    <input
-                      value={externalUrl}
-                      onChange={(e) => setExternalUrl(e.target.value)}
-                      placeholder="https://example.com"
-                      style={{ background: 'var(--nos-input-bg)', borderColor: 'var(--nos-border)', color: 'var(--nos-text)' }}
-                      className="w-full rounded-lg border px-2.5 py-1.5 font-mono-tabular outline-none focus:border-[var(--nos-primary)]"
-                    />
-                  </label>
+                  <div className="space-y-2">
+                    <label className="block space-y-1">
+                      <span className="text-[11px] text-[var(--nos-muted)]">PWA Start URL (https://)</span>
+                      <div className="flex gap-2">
+                        <input
+                          value={externalUrl}
+                          onChange={(e) => setExternalUrl(e.target.value)}
+                          placeholder="https://example.com"
+                          style={{ background: 'var(--nos-input-bg)', borderColor: 'var(--nos-border)', color: 'var(--nos-text)' }}
+                          className="min-w-0 flex-1 rounded-lg border px-2.5 py-1.5 font-mono-tabular outline-none focus:border-[var(--nos-primary)]"
+                        />
+                        <button
+                          type="button"
+                          disabled={probeBusy}
+                          onClick={() => void handleProbeUrl()}
+                          className="nos-btn shrink-0 px-2.5 py-1.5 text-[11px]"
+                        >
+                          <Search className="h-3.5 w-3.5" />
+                          {probeBusy ? 'Auditing…' : 'Audit URL'}
+                        </button>
+                      </div>
+                    </label>
+
+                    {probeReport && (
+                      <div
+                        style={{ background: 'var(--nos-code-bg)', borderColor: 'var(--nos-border)' }}
+                        className="space-y-1.5 rounded-xl border p-3 text-[11px]"
+                      >
+                        <div className="flex items-center justify-between gap-2 font-semibold">
+                          <span className={probeReport.embeddable ? 'text-[var(--nos-text-success)]' : 'text-amber-300'}>
+                            {probeReport.embeddable ? 'Embeddable in nOS Window' : 'Blocked by Host Frame Policy'}
+                          </span>
+                          <span className="font-mono-tabular text-[10px] text-[var(--nos-muted)]">
+                            HTTP {probeReport.status}
+                            {probeReport.manifestScore !== null ? ` · PWA ${probeReport.manifestScore}/100` : ''}
+                          </span>
+                        </div>
+                        {probeReport.issues.map((issue, i) => (
+                          <div key={i} className="text-[10.5px] text-[var(--nos-muted)]">
+                            • {issue}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 )}
+
+                <div className="flex flex-wrap gap-3 pt-1 text-[11px]">
+                  <label className="flex items-center gap-1.5 text-[var(--nos-text)]">
+                    <input
+                      type="checkbox"
+                      checked={windowOverlay}
+                      onChange={(e) => setWindowOverlay(e.target.checked)}
+                    />
+                    Window Controls Overlay
+                  </label>
+                  <label className="flex items-center gap-1.5 text-[var(--nos-text)]">
+                    <input
+                      type="checkbox"
+                      checked={compatShim}
+                      onChange={(e) => setCompatShim(e.target.checked)}
+                    />
+                    Web-API Compat Shim
+                  </label>
+                </div>
 
                 <div className="space-y-1.5">
                   <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--nos-text)]">
                     <Shield className="h-3.5 w-3.5 text-[var(--nos-primary)]" />
-                    Granted Kernel Capabilities
+                    Pre-Granted Kernel Capabilities
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {ALL_CAPS.map((c) => {
@@ -562,9 +948,9 @@ export const DevStudioApp: React.FC<AppRuntimeProps> = ({
                     <Plus className="h-3.5 w-3.5" />
                     Install to Desktop
                   </button>
-                  <button type="button" onClick={exportStandaloneBundle} className="nos-btn px-3 py-1.5">
+                  <button type="button" onClick={exportStarterKitZip} className="nos-btn px-3 py-1.5">
                     <Download className="h-3.5 w-3.5" />
-                    Export PWA Files
+                    Starter Kit (.zip)
                   </button>
                 </div>
               </div>
@@ -619,14 +1005,14 @@ export const DevStudioApp: React.FC<AppRuntimeProps> = ({
         )}
 
         {tab === 'installed' && (
-          <div className="p-4 space-y-3">
-            <h3 className="text-sm font-semibold text-[var(--nos-text)]">Installed Wrapped PWAs</h3>
+          <div className="space-y-3 p-4">
+            <h3 className="text-sm font-semibold text-[var(--nos-text)]">Installed Apps &amp; Bundles</h3>
             {installed.length === 0 ? (
               <div
                 style={{ background: 'var(--nos-fill)', borderColor: 'var(--nos-border)' }}
                 className="rounded-2xl border p-8 text-center text-[var(--nos-muted)]"
               >
-                No wrapped PWAs installed yet. Use the SDK Editor or PWA Wrapper tab to install one straight onto your nOS Desktop.
+                No wrapped apps installed yet. Use SDK Editor, Import App, or PWA Wrapper to install one onto your nOS Desktop.
               </div>
             ) : (
               <div className="grid gap-3 sm:grid-cols-2">
@@ -646,7 +1032,8 @@ export const DevStudioApp: React.FC<AppRuntimeProps> = ({
                       <div className="min-w-0">
                         <div className="truncate font-semibold text-[var(--nos-text)]">{pkg.name}</div>
                         <div className="font-mono-tabular text-[10.5px] text-[var(--nos-muted)]">
-                          v{pkg.version} · {pkg.mode} · {pkg.capabilities.length} caps
+                          v{pkg.version} · {pkg.format || 'nospkg/v1'} · {pkg.mode}
+                          {pkg.bundleFileCount ? ` (${pkg.bundleFileCount} files)` : ''} · {pkg.capabilities.length} caps
                         </div>
                       </div>
                     </div>
@@ -662,6 +1049,12 @@ export const DevStudioApp: React.FC<AppRuntimeProps> = ({
                       <button
                         type="button"
                         onClick={() => {
+                          if (pkg.serverHosted) {
+                            void fetch(`/api/pwa/bundles/${encodeURIComponent(pkg.id)}`, {
+                              method: 'DELETE',
+                              headers: { 'X-Requested-With': 'nOS' },
+                            }).catch(() => {});
+                          }
                           pwaStore.uninstall(pkg.id);
                           notify(`Uninstalled "${pkg.name}"`, 'info', 'devstudio');
                         }}
@@ -679,36 +1072,86 @@ export const DevStudioApp: React.FC<AppRuntimeProps> = ({
         )}
 
         {tab === 'docs' && (
-          <div className="space-y-3 p-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-[var(--nos-text)]">nOS Native SDK v{NOS_SDK_VERSION}</h3>
-              <button
-                type="button"
-                onClick={() => downloadTextFile('nos-sdk.js', generateNosSdkClientScript(slugifyAppId(appName)), 'text/javascript')}
-                className="nos-btn px-2.5 py-1 text-[11px]"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Download nos-sdk.js
-              </button>
+          <div className="space-y-4 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-[var(--nos-text)]">
+                  @nos/sdk v{NOS_SDK_VERSION} — Pure-TS Universal SDK
+                </h3>
+                <p className="text-[11px] text-[var(--nos-muted)]">
+                  Schema-first JSON-RPC 2.0 contract with automatic Web / nOS / Tauri / Linux drivers.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadTextFile(
+                      'nos-sdk.js',
+                      generateNosSdkClientScript(slugifyAppId(appName), { includeCompat: compatShim }),
+                      'text/javascript'
+                    )
+                  }
+                  className="nos-btn px-2.5 py-1 text-[11px]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  nos-sdk.js
+                </button>
+                <button
+                  type="button"
+                  onClick={() => downloadTextFile('nos-sdk.d.ts', generateNosSdkTypesDts(), 'text/plain')}
+                  className="nos-btn px-2.5 py-1 text-[11px]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  nos-sdk.d.ts
+                </button>
+                <button
+                  type="button"
+                  onClick={() => downloadTextFile('nos-compat.js', generateNosCompatScript(), 'text/javascript')}
+                  className="nos-btn px-2.5 py-1 text-[11px]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  nos-compat.js
+                </button>
+                <button
+                  type="button"
+                  onClick={exportStarterKitZip}
+                  className="nos-btn nos-btn-primary px-2.5 py-1 text-[11px]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  create-nos-app (.zip)
+                </button>
+              </div>
             </div>
+
+            <div
+              style={{ background: 'var(--nos-code-bg)', borderColor: 'var(--nos-border)' }}
+              className="rounded-xl border p-3 font-mono-tabular text-[11px] text-[var(--nos-text)]"
+            >
+              <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--nos-muted)]">
+                CLI Workflow (packages/nos-cli)
+              </div>
+              <div>node packages/nos-cli/index.mjs init my-app</div>
+              <div>node packages/nos-cli/index.mjs validate ./dist</div>
+              <div>node packages/nos-cli/index.mjs pack ./dist --out my-app.nospkg.json</div>
+            </div>
+
             <div className="grid gap-2 sm:grid-cols-2">
-              {[
-                ['nOS.theme.get() / onChange(cb)', 'Read active theme name & light/dark scheme; reacts live when system theme changes.'],
-                ['nOS.storage.get/set/remove/keys', 'Isolated persistent key-value storage scoped per wrapped app ID.'],
-                ['nOS.notify(msg, level)', 'Display a soft toast notification inside the nOS shell.'],
-                ['nOS.fs.readText / writeText(path)', 'Capability-gated access to home:/ virtual filesystem paths.'],
-                ['nOS.kore.net.fetch(url, opts) / status()', 'Capability-gated ("network") internet HTTP fetch via hardened nOS proxy & connection status.'],
-                ['nOS.kore.location.current(opts)', 'Capability-gated ("location") geolocation with exact or privacy-preserving coarse precision.'],
-                ['nOS.ipc.send(channel, payload)', 'Publish structured messages onto the nOS Kernel IPC bus.'],
-                ['nOS.kernel.status()', 'Inspect kernel uptime, scheduler process count, and page table usage.'],
-              ].map(([sig, desc]) => (
+              {NOS_RPC_METHODS.filter((m) => !m.method.startsWith('net.') && !m.method.startsWith('location.')).map((spec) => (
                 <div
-                  key={sig}
+                  key={spec.method}
                   style={{ background: 'var(--nos-fill)', borderColor: 'var(--nos-border)' }}
                   className="rounded-xl border p-3"
                 >
-                  <div className="font-mono-tabular text-[11px] font-semibold text-[var(--nos-primary)]">{sig}</div>
-                  <p className="mt-1 text-[11px] text-[var(--nos-muted)]">{desc}</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="font-mono-tabular text-[11px] font-semibold text-[var(--nos-primary)]">
+                      {spec.signature}
+                    </div>
+                    <span className="font-mono-tabular text-[9.5px] uppercase text-[var(--nos-muted)]">
+                      {spec.capability || 'public'}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-[var(--nos-muted)]">{spec.summary}</p>
                 </div>
               ))}
             </div>

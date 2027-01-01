@@ -13,6 +13,15 @@ import {
   Watch,
 } from 'lucide-react';
 import { adToBs, formatBsDate } from '../../lib/bsDate';
+import {
+  TIMEZONE_GROUPS,
+  filterTimezones,
+  formatRelativeTimezoneDiff,
+  formatZoneCity,
+  getAllTimezones,
+  getTimezoneOffsetInfo,
+  type TimezoneGroupId,
+} from '../../lib/timezones';
 import { formatDurationClock, timerService } from '../../services/timerService';
 import { OsSwitch } from '../ui/ExpressiveControls';
 import { DEFAULT_LOCALE, type AppId, type UserSettings, type WindowLaunchArgs } from '../../types/os';
@@ -24,28 +33,12 @@ interface ClockPanelProps {
   onOpenApp: (appId: AppId, args?: WindowLaunchArgs) => void;
 }
 
-const REGIONS = [
-  { id: 'local', label: 'System Local' },
-  { id: 'Asia/Kathmandu', label: 'Nepal · Kathmandu (UTC+5:45)' },
-  { id: 'UTC', label: 'UTC · Coordinated Universal' },
-  { id: 'America/New_York', label: 'US East · New York' },
-  { id: 'America/Los_Angeles', label: 'US West · Los Angeles' },
-  { id: 'Europe/London', label: 'UK · London' },
-  { id: 'Asia/Tokyo', label: 'Japan · Tokyo' },
-];
-
 function formatMs(ms: number): string {
   const totalTenths = Math.floor(Math.max(0, ms) / 100);
   const tenths = totalTenths % 10;
   const secs = Math.floor(totalTenths / 10) % 60;
   const mins = Math.floor(totalTenths / 600);
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`;
-}
-
-function zoneShortLabel(tz: string): string {
-  if (tz === 'UTC') return 'UTC';
-  const parts = tz.split('/');
-  return (parts[parts.length - 1] || tz).replace(/_/g, ' ');
 }
 
 export const ClockPanel: React.FC<ClockPanelProps> = ({
@@ -58,6 +51,8 @@ export const ClockPanel: React.FC<ClockPanelProps> = ({
   const [state, setState] = useState(() => timerService.getState());
   const [alarmTime, setAlarmTime] = useState('09:00');
   const [alarmLabel, setAlarmLabel] = useState('');
+  const [regionGroup, setRegionGroup] = useState<TimezoneGroupId>('all');
+  const [regionQuery, setRegionQuery] = useState('');
 
   const locale = settings.locale || DEFAULT_LOCALE;
   const tzOpt = locale.region === 'local' ? undefined : locale.region;
@@ -65,6 +60,12 @@ export const ClockPanel: React.FC<ClockPanelProps> = ({
   useEffect(() => {
     return timerService.subscribe(() => setState(timerService.getState()));
   }, []);
+
+  const allTimezones = useMemo(() => getAllTimezones(now), [now.getMinutes()]);
+  const filteredTimezones = useMemo(
+    () => filterTimezones(allTimezones, regionGroup, regionQuery),
+    [allTimezones, regionGroup, regionQuery]
+  );
 
   const bsToday = useMemo(() => adToBs(now, tzOpt), [now, tzOpt]);
 
@@ -147,7 +148,7 @@ export const ClockPanel: React.FC<ClockPanelProps> = ({
               key={idx}
               className={`rounded-lg py-1 ${
                 d.isToday
-                  ? 'bg-[var(--nos-primary)] text-[#06101f] font-semibold'
+                  ? 'bg-[var(--nos-primary)] text-[var(--nos-primary-fg)] font-semibold'
                   : 'text-[var(--nos-muted)]'
               }`}
             >
@@ -162,7 +163,7 @@ export const ClockPanel: React.FC<ClockPanelProps> = ({
       </div>
 
       {/* Mode Tabs */}
-      <div className="mt-3 grid grid-cols-4 gap-1 rounded-xl bg-black/15 p-1">
+      <div className="mt-3 grid grid-cols-4 gap-1 rounded-xl border border-[var(--nos-border)] bg-[var(--nos-input-bg)] p-1">
         {(
           [
             ['timer', 'Timer', Timer],
@@ -177,7 +178,7 @@ export const ClockPanel: React.FC<ClockPanelProps> = ({
             onClick={() => setTab(id)}
             className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[10px] font-medium transition-colors ${
               tab === id
-                ? 'bg-[var(--nos-primary)] text-[#06101f] font-semibold'
+                ? 'bg-[var(--nos-primary)] text-[var(--nos-primary-fg)] font-semibold'
                 : 'text-[var(--nos-muted)] hover:text-[var(--nos-text)]'
             }`}
           >
@@ -189,12 +190,12 @@ export const ClockPanel: React.FC<ClockPanelProps> = ({
 
       {tab === 'timer' && (
         <div className="mt-3 space-y-3">
-          <div className="rounded-xl border border-[var(--nos-border)] bg-black/15 p-3 text-center">
+          <div className="rounded-xl border border-[var(--nos-border)] bg-[var(--nos-input-bg)] p-3 text-center">
             <div className="text-[11px] text-[var(--nos-muted)]">{state.countdownLabel}</div>
             <div className="font-mono-tabular mt-1 text-3xl font-semibold tracking-tight text-[var(--nos-text)]">
               {formatDurationClock(state.countdownRemainingSec)}
             </div>
-            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--nos-border)]">
               <div className="h-full bg-[var(--nos-primary)] transition-all" style={{ width: `${progress}%` }} />
             </div>
           </div>
@@ -242,7 +243,7 @@ export const ClockPanel: React.FC<ClockPanelProps> = ({
 
       {tab === 'stopwatch' && (
         <div className="mt-3 space-y-3">
-          <div className="rounded-xl border border-[var(--nos-border)] bg-black/15 p-3 text-center">
+          <div className="rounded-xl border border-[var(--nos-border)] bg-[var(--nos-input-bg)] p-3 text-center">
             <div className="font-mono-tabular text-3xl font-semibold tracking-tight text-[var(--nos-text)]">
               {formatMs(state.stopwatchElapsedMs)}
             </div>
@@ -325,7 +326,7 @@ export const ClockPanel: React.FC<ClockPanelProps> = ({
               state.alarms.map((a) => (
                 <div
                   key={a.id}
-                  className="flex items-center justify-between rounded-xl border border-[var(--nos-border)] bg-black/15 px-2.5 py-2"
+                  className="flex items-center justify-between rounded-xl border border-[var(--nos-border)] bg-[var(--nos-input-bg)] px-2.5 py-2"
                 >
                   <div>
                     <div className="font-mono-tabular text-xs font-semibold text-[var(--nos-text)]">{a.time}</div>
@@ -357,16 +358,50 @@ export const ClockPanel: React.FC<ClockPanelProps> = ({
 
       {tab === 'regions' && (
         <div className="mt-3 space-y-2.5">
-          <div>
-            <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-[var(--nos-muted)]">
-              Active Region / Timezone
-            </label>
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-[10px] font-semibold uppercase tracking-wider text-[var(--nos-muted)]">
+                Active Region ({allTimezones.length + 1} Zones)
+              </label>
+              <span className="font-mono-tabular text-[10px] text-[var(--nos-primary)]">
+                {getTimezoneOffsetInfo(locale.region, now).offsetLabel}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <select
+                value={regionGroup}
+                onChange={(e) => setRegionGroup(e.target.value as TimezoneGroupId)}
+                aria-label="Filter timezone continent"
+                className="nos-input py-1.5 text-[11px]"
+              >
+                {TIMEZONE_GROUPS.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.label}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                value={regionQuery}
+                onChange={(e) => setRegionQuery(e.target.value)}
+                placeholder="Filter city/zone…"
+                aria-label="Filter timezones"
+                className="nos-input py-1.5 text-[11px]"
+              />
+            </div>
             <select
               value={locale.region}
               onChange={(e) => updateLocale({ region: e.target.value })}
+              aria-label="Select primary timezone"
               className="nos-input py-1.5 text-xs"
             >
-              {REGIONS.map((r) => (
+              <option value="local">
+                System Local ({getTimezoneOffsetInfo('local', now).offsetLabel})
+              </option>
+              {!filteredTimezones.some((z) => z.id === locale.region) && locale.region !== 'local' && (
+                <option value={locale.region}>{locale.region}</option>
+              )}
+              {filteredTimezones.map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.label}
                 </option>
@@ -399,8 +434,17 @@ export const ClockPanel: React.FC<ClockPanelProps> = ({
           </div>
 
           <div className="border-t border-[var(--nos-border)] pt-2">
-            <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--nos-muted)]">
-              World Clocks
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--nos-muted)]">
+                World Clocks
+              </span>
+              <button
+                type="button"
+                onClick={() => onOpenApp('settings', { tab: 'region' })}
+                className="text-[10px] font-medium text-[var(--nos-primary)] hover:underline"
+              >
+                All Regions
+              </button>
             </div>
             <div className="grid grid-cols-2 gap-1.5">
               {locale.worldClocks.slice(0, 4).map((tz) => {
@@ -420,13 +464,16 @@ export const ClockPanel: React.FC<ClockPanelProps> = ({
                 return (
                   <div
                     key={tz}
-                    className="rounded-xl border border-[var(--nos-border)] bg-black/15 px-2.5 py-1.5"
+                    className="rounded-xl border border-[var(--nos-border)] bg-[var(--nos-input-bg)] px-2.5 py-1.5"
                   >
                     <div className="truncate text-[10px] text-[var(--nos-muted)]">
-                      {zoneShortLabel(tz)} · {dateStr}
+                      {formatZoneCity(tz)} · {dateStr}
                     </div>
-                    <div className="font-mono-tabular mt-0.5 text-xs font-semibold text-[var(--nos-text)]">
-                      {timeStr}
+                    <div className="font-mono-tabular mt-0.5 flex items-baseline justify-between gap-1">
+                      <span className="text-xs font-semibold text-[var(--nos-text)]">{timeStr}</span>
+                      <span className="text-[9.5px] text-[var(--nos-muted)]">
+                        {formatRelativeTimezoneDiff(tz, locale.region, now)}
+                      </span>
                     </div>
                   </div>
                 );

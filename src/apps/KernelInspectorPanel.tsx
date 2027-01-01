@@ -40,6 +40,7 @@ export const KernelInspectorPanel: React.FC<KernelInspectorPanelProps> = ({ noti
   );
   const [ipcChannel, setIpcChannel] = useState('kernel.demo');
   const [ipcPayload, setIpcPayload] = useState('{"hello":"nOS"}');
+  const [processQuery, setProcessQuery] = useState('');
 
   useEffect(() => {
     const sync = () => {
@@ -114,76 +115,145 @@ export const KernelInspectorPanel: React.FC<KernelInspectorPanelProps> = ({ noti
       </div>
 
       {sub === 'scheduler' && (
-        <div
-          style={{ background: 'var(--nos-fill)', borderColor: 'var(--nos-border)' }}
-          className="overflow-x-auto rounded-2xl border"
-        >
-          <table className="w-full text-left text-[11px]">
-            <thead style={{ borderColor: 'var(--nos-border)' }} className="border-b text-[var(--nos-muted)]">
-              <tr>
-                <th className="px-3 py-2 font-medium">PID</th>
-                <th className="px-3 py-2 font-medium">Name</th>
-                <th className="px-3 py-2 font-medium">Kind</th>
-                <th className="px-3 py-2 font-medium">State</th>
-                <th className="px-3 py-2 font-medium">Prio</th>
-                <th className="px-3 py-2 font-medium">Pages</th>
-                <th className="px-3 py-2 font-medium">CPU ms</th>
-                <th className="px-3 py-2 text-right font-medium">Signals</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--nos-border)]">
-              {procs.map((p) => (
-                <tr key={p.pid} className="hover:bg-[var(--nos-fill-hover)]">
-                  <td className="px-3 py-2 font-mono-tabular text-[var(--nos-muted)]">{p.pid}</td>
-                  <td className="px-3 py-2 font-medium text-[var(--nos-text)]">{p.name}</td>
-                  <td className="px-3 py-2 text-[var(--nos-muted)]">{p.kind}</td>
-                  <td className="px-3 py-2">
-                    <span
-                      className={
-                        p.state === 'running'
-                          ? 'text-[var(--nos-text-success)]'
-                          : p.state === 'blocked' || p.state === 'zombie'
-                          ? 'text-[var(--nos-text-warning)]'
-                          : 'text-[var(--nos-muted)]'
-                      }
-                    >
-                      {p.state}
-                    </span>
-                  </td>
-                  <td className="px-3 py-2 font-mono-tabular">{p.priority}</td>
-                  <td className="px-3 py-2 font-mono-tabular">{p.pages}p</td>
-                  <td className="px-3 py-2 font-mono-tabular">{p.cpuTimeMs.toFixed(1)}</td>
-                  <td className="px-3 py-2">
-                    <div className="flex items-center justify-end gap-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const sig = p.state === 'blocked' ? 'SIGCONT' : 'SIGSTOP';
-                          const res = nativeKernel.sendSignal(p.pid, sig);
-                          notify(res.ok ? `${sig} -> PID ${p.pid}` : res.reason || 'Signal denied', res.ok ? 'info' : 'warning');
-                        }}
-                        className="nos-btn p-1"
-                        title={p.state === 'blocked' ? 'SIGCONT (Resume)' : 'SIGSTOP (Pause)'}
-                      >
-                        {p.state === 'blocked' ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const res = nativeKernel.sendSignal(p.pid, 'SIGKILL');
-                          notify(res.ok ? `SIGKILL -> PID ${p.pid}` : res.reason || 'Signal denied', res.ok ? 'warning' : 'error');
-                        }}
-                        className="nos-btn p-1 text-[var(--nos-text-danger)]"
-                        title="SIGKILL"
-                      >
-                        <Skull className="h-3 w-3" />
-                      </button>
-                    </div>
-                  </td>
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <input
+              type="text"
+              value={processQuery}
+              onChange={(e) => setProcessQuery(e.target.value)}
+              placeholder="Filter processes by name, PID, or state…"
+              aria-label="Filter kernel processes"
+              className="nos-input max-w-xs py-1 text-[11px]"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const res = nativeKernel.tickScheduler(efficiency.quantumMs);
+                notify(`Advanced scheduler to tick #${res.ticks} (${res.activeCount} active).`, 'info');
+              }}
+              className="nos-btn px-2.5 py-1 text-[11px]"
+            >
+              <Play className="h-3 w-3" />
+              Run Tick
+            </button>
+          </div>
+
+          <div
+            style={{ background: 'var(--nos-fill)', borderColor: 'var(--nos-border)' }}
+            className="overflow-x-auto rounded-2xl border"
+          >
+            <table className="w-full text-left text-[11px]">
+              <thead style={{ borderColor: 'var(--nos-border)' }} className="border-b text-[var(--nos-muted)]">
+                <tr>
+                  <th className="px-3 py-2 font-medium">PID</th>
+                  <th className="px-3 py-2 font-medium">Name</th>
+                  <th className="px-3 py-2 font-medium">Kind</th>
+                  <th className="px-3 py-2 font-medium">State</th>
+                  <th className="px-3 py-2 font-medium">Prio</th>
+                  <th className="px-3 py-2 font-medium">Pages</th>
+                  <th className="px-3 py-2 font-medium">CPU ms</th>
+                  <th className="px-3 py-2 text-right font-medium">Signals</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-[var(--nos-border)]">
+                {procs
+                  .filter((p) => {
+                    const q = processQuery.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      p.name.toLowerCase().includes(q) ||
+                      String(p.pid).includes(q) ||
+                      p.state.toLowerCase().includes(q) ||
+                      p.kind.toLowerCase().includes(q)
+                    );
+                  })
+                  .map((p) => (
+                    <tr key={p.pid} className="hover:bg-[var(--nos-fill-hover)]">
+                      <td className="px-3 py-2 font-mono-tabular text-[var(--nos-muted)]">{p.pid}</td>
+                      <td className="px-3 py-2 font-medium text-[var(--nos-text)]">{p.name}</td>
+                      <td className="px-3 py-2 text-[var(--nos-muted)]">{p.kind}</td>
+                      <td className="px-3 py-2">
+                        <span
+                          className={
+                            p.state === 'running'
+                              ? 'text-[var(--nos-text-success)]'
+                              : p.state === 'blocked' || p.state === 'zombie'
+                                ? 'text-[var(--nos-text-warning)]'
+                                : 'text-[var(--nos-muted)]'
+                          }
+                        >
+                          {p.state}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2 font-mono-tabular">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = nativeKernel.reniceProcess(p.pid, p.priority - 1);
+                              if (res.ok) notify(`PID ${p.pid} priority → ${res.priority}`, 'info');
+                            }}
+                            disabled={p.priority <= 0}
+                            className="rounded px-1 text-[var(--nos-muted)] hover:bg-[var(--nos-fill-active)] hover:text-[var(--nos-text)] disabled:opacity-30"
+                            title="Higher priority (lower value)"
+                          >
+                            −
+                          </button>
+                          <span className="w-4 text-center">{p.priority}</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = nativeKernel.reniceProcess(p.pid, p.priority + 1);
+                              if (res.ok) notify(`PID ${p.pid} priority → ${res.priority}`, 'info');
+                            }}
+                            disabled={p.priority >= 20}
+                            className="rounded px-1 text-[var(--nos-muted)] hover:bg-[var(--nos-fill-active)] hover:text-[var(--nos-text)] disabled:opacity-30"
+                            title="Lower priority (higher value)"
+                          >
+                            +
+                          </button>
+                        </div>
+                      </td>
+                      <td className="px-3 py-2 font-mono-tabular">{p.pages}p</td>
+                      <td className="px-3 py-2 font-mono-tabular">{p.cpuTimeMs.toFixed(1)}</td>
+                      <td className="px-3 py-2">
+                        <div className="flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const sig = p.state === 'blocked' ? 'SIGCONT' : 'SIGSTOP';
+                              const res = nativeKernel.sendSignal(p.pid, sig);
+                              notify(
+                                res.ok ? `${sig} -> PID ${p.pid}` : res.reason || 'Signal denied',
+                                res.ok ? 'info' : 'warning'
+                              );
+                            }}
+                            className="nos-btn p-1"
+                            title={p.state === 'blocked' ? 'SIGCONT (Resume)' : 'SIGSTOP (Pause)'}
+                          >
+                            {p.state === 'blocked' ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = nativeKernel.sendSignal(p.pid, 'SIGKILL');
+                              notify(
+                                res.ok ? `SIGKILL -> PID ${p.pid}` : res.reason || 'Signal denied',
+                                res.ok ? 'warning' : 'error'
+                              );
+                            }}
+                            className="nos-btn p-1 text-[var(--nos-text-danger)]"
+                            title="SIGKILL"
+                          >
+                            <Skull className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

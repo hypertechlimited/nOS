@@ -1,6 +1,8 @@
 import {
   CURRENT_SETTINGS_VERSION,
   DEFAULT_ACCESSIBILITY_SETTINGS,
+  DEFAULT_AGENT_SECURITY_POLICY,
+  DEFAULT_APP_FONT_SIZES,
   DEFAULT_AVATAR,
   DEFAULT_KEYBOARD_SETTINGS,
   DEFAULT_LOCALE,
@@ -9,14 +11,19 @@ import {
   DEFAULT_SETTINGS,
   DEFAULT_WEATHER,
   type AppId,
+  type ContinuityTarget,
+  type FontSizePreset,
   type ResizeEdge,
+  type ShellProfile,
   type SnapPreviewZone,
   type SnapZone,
   type UserSettings,
+  type WindowAnimationPreset,
   type WindowBounds,
   type WindowLaunchArgs,
   type WindowState,
 } from '../types/os.ts';
+import { MOTION_EMOTIONS, MOTION_EXPRESSIONS, SPRING_PRESETS, type MotionEmotion, type MotionExpression, type SpringPresetId } from './physics.ts';
 
 export const WORKSPACE_EDGE_PAD = 6;
 export const WINDOW_TITLEBAR_H = 44;
@@ -57,16 +64,202 @@ export interface SerializedWindow {
   minimized: boolean;
   maximized: boolean;
   snapped: SnapZone;
+  workspace?: number;
   openedAt: number;
   lastFocusedAt: number;
   args?: WindowLaunchArgs;
+}
+
+export const WORKSPACE_COUNT = 4;
+
+export function clampWorkspaceIndex(ws: unknown): number {
+  if (typeof ws !== 'number' || !Number.isFinite(ws)) return 1;
+  return Math.max(1, Math.min(WORKSPACE_COUNT, Math.round(ws)));
+}
+
+export interface ShellProfileMeta {
+  id: ShellProfile;
+  label: string;
+  inspiration: string;
+  summary: string;
+  patch: Partial<UserSettings>;
+}
+
+export const SHELL_PROFILES: Record<ShellProfile, ShellProfileMeta> = {
+  hybrid: {
+    id: 'hybrid',
+    label: 'nOS Hybrid',
+    inspiration: 'Adaptive Liquid Shell',
+    summary: 'Balanced optical glass chrome combining dock, snap zones, and quick controls.',
+    patch: {
+      shellProfile: 'hybrid',
+      stageManagerEnabled: false,
+      autoTilingEnabled: false,
+      glassMode: 'balanced',
+      windowAnimation: 'spring',
+      windowCloseAnimation: 'genie',
+    },
+  },
+  macos: {
+    id: 'macos',
+    label: 'macOS Quartz',
+    inspiration: 'macOS Sequoia',
+    summary: 'Expressive Genie minimize, refractive frosted surfaces, and floating dock.',
+    patch: {
+      shellProfile: 'macos',
+      stageManagerEnabled: false,
+      autoTilingEnabled: false,
+      glassMode: 'balanced',
+      windowAnimation: 'spring',
+      windowCloseAnimation: 'genie',
+    },
+  },
+  ipados: {
+    id: 'ipados',
+    label: 'iPadOS Stage',
+    inspiration: 'iPadOS Stage Manager',
+    summary: 'Left-edge Stage Manager rail grouping active workspace windows for instant switching.',
+    patch: {
+      shellProfile: 'ipados',
+      stageManagerEnabled: true,
+      autoTilingEnabled: false,
+      glassMode: 'clear',
+      windowAnimation: 'spring',
+      windowCloseAnimation: 'scale',
+    },
+  },
+  windows: {
+    id: 'windows',
+    label: 'Windows 11 Mica',
+    inspiration: 'Windows 11 Fluent',
+    summary: 'Crisp multi-column Snap Layouts, 60/40 priority splits, and clean scale transitions.',
+    patch: {
+      shellProfile: 'windows',
+      stageManagerEnabled: false,
+      autoTilingEnabled: false,
+      glassMode: 'balanced',
+      windowAnimation: 'glass',
+      windowCloseAnimation: 'scale',
+    },
+  },
+  harmony: {
+    id: 'harmony',
+    label: 'Harmony Spatial',
+    inspiration: 'HarmonyOS Super Device',
+    summary: 'Multi-device continuity handoff, high-blur translucent cards, and rapid dock flow.',
+    patch: {
+      shellProfile: 'harmony',
+      stageManagerEnabled: true,
+      autoTilingEnabled: false,
+      glassMode: 'clear',
+      windowAnimation: 'spring',
+      windowCloseAnimation: 'genie',
+    },
+  },
+  linux: {
+    id: 'linux',
+    label: 'Linux Tiling WM',
+    inspiration: 'GNOME + Hyprland',
+    summary: 'Automatic master-stack window tiling across 4 workspaces with crisp snap motion.',
+    patch: {
+      shellProfile: 'linux',
+      stageManagerEnabled: false,
+      autoTilingEnabled: true,
+      glassMode: 'solid',
+      windowAnimation: 'minimal',
+      windowCloseAnimation: 'scale',
+    },
+  },
+};
+
+export interface ShellChromeSpec {
+  profile: ShellProfile;
+  dockShape: 'floating-pill' | 'taskbar' | 'bar' | 'spatial-pill';
+  indicatorStyle: 'dot' | 'line' | 'bar' | 'pill';
+  enableWaveZoom: boolean;
+  enableBounce: boolean;
+  topbarCompact: boolean;
+  showHandoffShortcut: boolean;
+  badgeLabel: string;
+}
+
+export function getShellProfileChrome(profile: ShellProfile = 'hybrid'): ShellChromeSpec {
+  switch (profile) {
+    case 'macos':
+      return {
+        profile: 'macos',
+        dockShape: 'floating-pill',
+        indicatorStyle: 'dot',
+        enableWaveZoom: true,
+        enableBounce: true,
+        topbarCompact: false,
+        showHandoffShortcut: false,
+        badgeLabel: 'macOS Quartz',
+      };
+    case 'ipados':
+      return {
+        profile: 'ipados',
+        dockShape: 'floating-pill',
+        indicatorStyle: 'pill',
+        enableWaveZoom: false,
+        enableBounce: true,
+        topbarCompact: false,
+        showHandoffShortcut: false,
+        badgeLabel: 'iPadOS Stage',
+      };
+    case 'windows':
+      return {
+        profile: 'windows',
+        dockShape: 'taskbar',
+        indicatorStyle: 'line',
+        enableWaveZoom: false,
+        enableBounce: false,
+        topbarCompact: false,
+        showHandoffShortcut: false,
+        badgeLabel: 'Win 11 Mica',
+      };
+    case 'harmony':
+      return {
+        profile: 'harmony',
+        dockShape: 'spatial-pill',
+        indicatorStyle: 'pill',
+        enableWaveZoom: true,
+        enableBounce: true,
+        topbarCompact: false,
+        showHandoffShortcut: true,
+        badgeLabel: 'Harmony Spatial',
+      };
+    case 'linux':
+      return {
+        profile: 'linux',
+        dockShape: 'bar',
+        indicatorStyle: 'bar',
+        enableWaveZoom: false,
+        enableBounce: false,
+        topbarCompact: true,
+        showHandoffShortcut: false,
+        badgeLabel: 'Linux WM',
+      };
+    case 'hybrid':
+    default:
+      return {
+        profile: 'hybrid',
+        dockShape: 'floating-pill',
+        indicatorStyle: 'dot',
+        enableWaveZoom: true,
+        enableBounce: true,
+        topbarCompact: false,
+        showHandoffShortcut: false,
+        badgeLabel: 'nOS Hybrid',
+      };
+  }
 }
 
 export const SNAP_EDGE_THRESHOLD = 24;
 export const SNAP_CORNER_BAND = 96;
 export const SNAP_GUTTER = 6;
 
-const VALID_SNAP_ZONES = new Set<SnapZone>([
+export const VALID_SNAP_ZONES = new Set<SnapZone>([
   'none',
   'left',
   'right',
@@ -74,6 +267,11 @@ const VALID_SNAP_ZONES = new Set<SnapZone>([
   'top-right',
   'bottom-left',
   'bottom-right',
+  'left-60',
+  'right-40',
+  'left-third',
+  'center-third',
+  'right-third',
 ]);
 
 export const SNAP_ZONE_LABELS: Record<Exclude<SnapPreviewZone, null>, string> = {
@@ -84,6 +282,11 @@ export const SNAP_ZONE_LABELS: Record<Exclude<SnapPreviewZone, null>, string> = 
   'top-right': 'Top Right Quarter',
   'bottom-left': 'Bottom Left Quarter',
   'bottom-right': 'Bottom Right Quarter',
+  'left-60': 'Primary 60% Left',
+  'right-40': 'Companion 40% Right',
+  'left-third': 'Left Third Column',
+  'center-third': 'Center Third Column',
+  'right-third': 'Right Third Column',
 };
 
 /**
@@ -156,6 +359,16 @@ export function computeSnapBounds(
   const bottomY = pad + halfH + gutter;
   const bottomH = safeH - bottomY - pad;
   const fullH = safeH - pad * 2;
+  const usableW = safeW - pad * 2;
+
+  const left60W = Math.floor((usableW - gutter) * 0.6);
+  const right40X = pad + left60W + gutter;
+  const right40W = safeW - right40X - pad;
+
+  const thirdW = Math.floor((usableW - gutter * 2) / 3);
+  const centerThirdX = pad + thirdW + gutter;
+  const rightThirdX = centerThirdX + thirdW + gutter;
+  const rightThirdW = safeW - rightThirdX - pad;
 
   switch (zone) {
     case 'left':
@@ -170,7 +383,83 @@ export function computeSnapBounds(
       return { x: pad, y: bottomY, width: halfW, height: bottomH };
     case 'bottom-right':
       return { x: rightX, y: bottomY, width: rightW, height: bottomH };
+    case 'left-60':
+      return { x: pad, y: pad, width: left60W, height: fullH };
+    case 'right-40':
+      return { x: right40X, y: pad, width: right40W, height: fullH };
+    case 'left-third':
+      return { x: pad, y: pad, width: thirdW, height: fullH };
+    case 'center-third':
+      return { x: centerThirdX, y: pad, width: thirdW, height: fullH };
+    case 'right-third':
+      return { x: rightThirdX, y: pad, width: rightThirdW, height: fullH };
   }
+}
+
+/**
+ * Computes master-stack Hyprland/i3-style tiling bounds for visible windows
+ * on the active workspace.
+ */
+export function computeAutoTileBounds(
+  windows: WindowState[],
+  activeWorkspace: number,
+  workspaceW: number,
+  workspaceH: number
+): Record<string, WindowBounds> {
+  const ws = clampWorkspaceIndex(activeWorkspace);
+  const active = windows
+    .filter((w) => !w.minimized && clampWorkspaceIndex(w.workspace) === ws)
+    .sort((a, b) => a.openedAt - b.openedAt);
+
+  const out: Record<string, WindowBounds> = {};
+  if (active.length === 0) return out;
+
+  const pad = WORKSPACE_EDGE_PAD;
+  const gutter = SNAP_GUTTER;
+  const safeW = Math.max(260, Math.round(workspaceW));
+  const safeH = Math.max(200, Math.round(workspaceH));
+
+  if (active.length === 1) {
+    out[active[0].id] = { x: pad, y: pad, width: safeW - pad * 2, height: safeH - pad * 2 };
+    return out;
+  }
+
+  if (active.length === 2) {
+    out[active[0].id] = computeSnapBounds('left', safeW, safeH);
+    out[active[1].id] = computeSnapBounds('right', safeW, safeH);
+    return out;
+  }
+
+  if (active.length === 3) {
+    out[active[0].id] = computeSnapBounds('left', safeW, safeH);
+    out[active[1].id] = computeSnapBounds('top-right', safeW, safeH);
+    out[active[2].id] = computeSnapBounds('bottom-right', safeW, safeH);
+    return out;
+  }
+
+  // 4+ windows: clean 2-column balanced grid on right/left
+  const halfW = Math.floor((safeW - pad * 2 - gutter) / 2);
+  const rightX = pad + halfW + gutter;
+  const rightW = safeW - rightX - pad;
+  const leftCount = Math.ceil(active.length / 2);
+  const rightCount = active.length - leftCount;
+  const usableH = safeH - pad * 2;
+
+  const placeColumn = (items: WindowState[], colX: number, colW: number) => {
+    const count = items.length;
+    const cellH = Math.floor((usableH - gutter * Math.max(0, count - 1)) / count);
+    items.forEach((win, idx) => {
+      const y = pad + idx * (cellH + gutter);
+      const height = idx === count - 1 ? safeH - pad - y : cellH;
+      out[win.id] = { x: colX, y, width: colW, height: Math.max(120, height) };
+    });
+  };
+
+  placeColumn(active.slice(0, leftCount), pad, halfW);
+  if (rightCount > 0) {
+    placeColumn(active.slice(leftCount), rightX, rightW);
+  }
+  return out;
 }
 
 /**
@@ -398,13 +687,18 @@ export function migrateUserSettings(raw: Partial<UserSettings> | null | undefine
       typeof input.seedColor === 'string' && /^#[0-9a-fA-F]{3,6}$/.test(input.seedColor.trim())
         ? input.seedColor.trim()
         : undefined,
-    motionExpression:
-      input.motionExpression === 'subtle' ||
-      input.motionExpression === 'balanced' ||
-      input.motionExpression === 'expressive' ||
-      input.motionExpression === 'playful'
-        ? input.motionExpression
+    physicsPreset:
+      typeof input.physicsPreset === 'string' && input.physicsPreset in SPRING_PRESETS
+        ? (input.physicsPreset as SpringPresetId)
         : 'expressive',
+    motionExpression:
+      typeof input.motionExpression === 'string' && input.motionExpression in MOTION_EXPRESSIONS
+        ? (input.motionExpression as MotionExpression)
+        : 'expressive',
+    motionEmotion:
+      typeof input.motionEmotion === 'string' && input.motionEmotion in MOTION_EMOTIONS
+        ? (input.motionEmotion as MotionEmotion)
+        : 'focused',
     motionSpeed:
       typeof input.motionSpeed === 'number' && Number.isFinite(input.motionSpeed)
         ? Math.max(0.6, Math.min(1.6, Number(input.motionSpeed.toFixed(2))))
@@ -421,8 +715,73 @@ export function migrateUserSettings(raw: Partial<UserSettings> | null | undefine
     doNotDisturb: Boolean(input.doNotDisturb),
     uiScale:
       typeof input.uiScale === 'number' && Number.isFinite(input.uiScale)
-        ? Math.max(90, Math.min(125, Math.round(input.uiScale)))
+        ? Math.max(88, Math.min(125, Math.round(input.uiScale)))
         : 100,
+    fontSizePreset: (
+      input.fontSizePreset === 'xs' ||
+      input.fontSizePreset === 'sm' ||
+      input.fontSizePreset === 'md' ||
+      input.fontSizePreset === 'lg' ||
+      input.fontSizePreset === 'xl' ||
+      input.fontSizePreset === 'xxl'
+        ? input.fontSizePreset
+        : 'md'
+    ) as FontSizePreset,
+    appFontSizes: {
+      terminal:
+        typeof input.appFontSizes?.terminal === 'number'
+          ? Math.max(10, Math.min(20, Math.round(input.appFontSizes.terminal)))
+          : DEFAULT_APP_FONT_SIZES.terminal,
+      editor:
+        typeof input.appFontSizes?.editor === 'number'
+          ? Math.max(10, Math.min(22, Math.round(input.appFontSizes.editor)))
+          : DEFAULT_APP_FONT_SIZES.editor,
+      reader:
+        typeof input.appFontSizes?.reader === 'number'
+          ? Math.max(11, Math.min(22, Math.round(input.appFontSizes.reader)))
+          : DEFAULT_APP_FONT_SIZES.reader,
+    },
+    windowAnimation: (
+      input.windowAnimation === 'spring' ||
+      input.windowAnimation === 'glass' ||
+      input.windowAnimation === 'minimal' ||
+      input.windowAnimation === 'instant'
+        ? input.windowAnimation
+        : 'spring'
+    ) as WindowAnimationPreset,
+    windowCloseAnimation: input.windowCloseAnimation === 'scale' ? 'scale' : 'genie',
+    powerProfile:
+      input.powerProfile === 'eco' ||
+      input.powerProfile === 'balanced' ||
+      input.powerProfile === 'performance'
+        ? input.powerProfile
+        : 'balanced',
+    ecoAutoMinimalMotion: input.ecoAutoMinimalMotion !== false,
+    ecoReduceBlur: input.ecoReduceBlur !== false,
+    ecoAutoHibernateIdle: input.ecoAutoHibernateIdle !== false,
+    autoRestoreBalancedOnAC: input.autoRestoreBalancedOnAC !== false,
+    autoEcoEnabled: input.autoEcoEnabled !== false,
+    autoEcoThresholdPercent:
+      typeof input.autoEcoThresholdPercent === 'number' && Number.isFinite(input.autoEcoThresholdPercent)
+        ? Math.max(5, Math.min(50, Math.round(input.autoEcoThresholdPercent)))
+        : 20,
+    collapsedControlGroups: Array.isArray(input.collapsedControlGroups)
+      ? input.collapsedControlGroups.filter((g): g is string => typeof g === 'string')
+      : [],
+    collapsedSettingsSidebar: Boolean(input.collapsedSettingsSidebar),
+    dockAutoCollapse: Boolean(input.dockAutoCollapse),
+    focusTopBar: Boolean(input.focusTopBar),
+    agentSecurity: {
+      ...DEFAULT_AGENT_SECURITY_POLICY,
+      ...(input.agentSecurity && typeof input.agentSecurity === 'object' ? input.agentSecurity : {}),
+      allowedTools:
+        input.agentSecurity?.allowedTools && typeof input.agentSecurity.allowedTools === 'object'
+          ? input.agentSecurity.allowedTools
+          : DEFAULT_AGENT_SECURITY_POLICY.allowedTools,
+      vfsPathLocks: Array.isArray(input.agentSecurity?.vfsPathLocks)
+        ? input.agentSecurity.vfsPathLocks.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+        : DEFAULT_AGENT_SECURITY_POLICY.vfsPathLocks,
+    },
     mouse: {
       ...DEFAULT_MOUSE_SETTINGS,
       ...(input.mouse && typeof input.mouse === 'object' ? input.mouse : {}),
@@ -439,6 +798,22 @@ export function migrateUserSettings(raw: Partial<UserSettings> | null | undefine
       ...DEFAULT_ACCESSIBILITY_SETTINGS,
       ...(input.accessibility && typeof input.accessibility === 'object' ? input.accessibility : {}),
     },
+    shellProfile: (
+      input.shellProfile === 'macos' ||
+      input.shellProfile === 'ipados' ||
+      input.shellProfile === 'windows' ||
+      input.shellProfile === 'harmony' ||
+      input.shellProfile === 'linux'
+        ? input.shellProfile
+        : 'hybrid'
+    ) as ShellProfile,
+    stageManagerEnabled: Boolean(input.stageManagerEnabled),
+    autoTilingEnabled: Boolean(input.autoTilingEnabled),
+    continuityTarget: (
+      input.continuityTarget === 'tablet' || input.continuityTarget === 'mobile'
+        ? input.continuityTarget
+        : 'desktop'
+    ) as ContinuityTarget,
     settingsVersion: CURRENT_SETTINGS_VERSION,
   };
 
@@ -481,6 +856,7 @@ export function serializeSession(windows: WindowState[], focusedId: string | nul
       minimized: w.minimized,
       maximized: w.maximized,
       snapped: w.snapped,
+      workspace: clampWorkspaceIndex(w.workspace),
       openedAt: w.openedAt,
       lastFocusedAt: w.lastFocusedAt,
       args: w.args,
@@ -545,6 +921,7 @@ export function restoreSession(
         typeof item.snapped === 'string' && VALID_SNAP_ZONES.has(item.snapped as SnapZone)
           ? (item.snapped as SnapZone)
           : 'none',
+      workspace: clampWorkspaceIndex(item.workspace),
       openedAt: typeof item.openedAt === 'number' ? item.openedAt : now,
       lastFocusedAt: typeof item.lastFocusedAt === 'number' ? item.lastFocusedAt : now,
       crashCount: 0,
