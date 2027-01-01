@@ -1563,3 +1563,35 @@ describe('nOS 3.1 Static Binary VFS, Now Playing, LRC, GIF & Image Edit Helpers'
     assert.equal(imageFormatToMime('webp'), 'image/webp');
   });
 });
+
+import { spawnSync } from 'node:child_process';
+import { NOS_VERSION } from '../src/lib/staticMode.ts';
+
+describe('Phase 0 Distro Hygiene & Production Safety Guards', () => {
+  it('fails closed in production when SESSION_SECRET is a placeholder or too short', () => {
+    const weakValues = ['change-me-in-production', 'too-short-secret'];
+    for (const val of weakValues) {
+      const res = spawnSync(
+        process.execPath,
+        ['--import', 'tsx', '-e', "import('./server/security.ts')"],
+        {
+          cwd: process.cwd(),
+          env: { ...process.env, NODE_ENV: 'production', SESSION_SECRET: val },
+          encoding: 'utf8',
+        }
+      );
+      assert.notEqual(res.status, 0, `expected non-zero exit for weak SESSION_SECRET=${val}`);
+      assert.match(`${res.stderr}${res.stdout}`, /Insecure SESSION_SECRET/);
+    }
+  });
+
+  it('keeps package.json as single version source and removes weak compose/lockfile drift', () => {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')) as { version: string };
+    assert.equal(NOS_VERSION, pkg.version);
+
+    const compose = fs.readFileSync(path.resolve(process.cwd(), 'docker-compose.yml'), 'utf8');
+    assert.equal(compose.includes('change-me-in-production'), false);
+
+    assert.equal(fs.existsSync(path.resolve(process.cwd(), 'bun.lock')), false);
+  });
+});

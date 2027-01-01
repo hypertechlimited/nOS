@@ -173,9 +173,20 @@ self.addEventListener('fetch', (event) => {
 }
 
 const basePath = normalizeBasePath(process.env.VITE_BASE_PATH);
+const pkgVersion = (() => {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')) as { version?: string };
+    return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '2.0.0';
+  } catch {
+    return '2.0.0';
+  }
+})();
 
 export default defineConfig({
   base: basePath,
+  define: {
+    __NOS_VERSION__: JSON.stringify(pkgVersion),
+  },
   plugins: [react(), tailwindcss(), nosServiceWorkerPlugin(basePath)],
   build: {
     outDir: 'dist',

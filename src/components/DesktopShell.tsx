@@ -4,6 +4,7 @@ import { APP_MAP, findAppForFile } from '../lib/apps';
 import { appendOsNotification, markAppNotificationsRead, getUnreadCountByApp } from '../lib/notifications';
 import { loadRecentFiles, recordRecentFile } from '../lib/recents';
 import { playOsSound, type SoundKind } from '../lib/sound';
+import { NOS_VERSION } from '../lib/staticMode';
 import { applyWaitingSwUpdate } from '../lib/swUpdates';
 import { captureWindowThumbnail } from '../lib/thumbnails';
 import {
@@ -1092,7 +1093,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
             </div>
             <h2 className="mt-3 text-lg font-semibold tracking-tight">nOS Desktop</h2>
             <p className="font-mono-tabular mt-0.5 text-[11px] text-[var(--nos-muted)]">
-              Version {systemInfo?.version || '2.9.0'} · {systemInfo?.nodeVersion || 'Web Runtime'}
+              Version {systemInfo?.version || NOS_VERSION} · {systemInfo?.nodeVersion || 'Web Runtime'}
             </p>
             <p className="mt-3 text-xs leading-relaxed text-[var(--nos-muted)]">
               Adaptive glass desktop operating system with free OpenStreetMap 3D &amp; Satellite maps, macOS-style menu bar, expressive spring physics, and offline-ready PWA shell.

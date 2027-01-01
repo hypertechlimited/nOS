@@ -5,9 +5,27 @@ import type { NextFunction, Request, Response } from 'express';
 
 export const SESSION_COOKIE_NAME = 'nos_session';
 
+const WEAK_SECRET_PLACEHOLDERS = new Set([
+  'change-me',
+  'change-me-in-production',
+  'changeme',
+  'secret',
+  'dev-secret',
+  'replace-me',
+]);
+
 function resolveSessionSecret(): string {
   const envSecret = process.env.SESSION_SECRET?.trim();
-  if (envSecret) return envSecret;
+  if (envSecret) {
+    if (process.env.NODE_ENV === 'production') {
+      if (envSecret.length < 32 || WEAK_SECRET_PLACEHOLDERS.has(envSecret.toLowerCase())) {
+        throw new Error(
+          'Insecure SESSION_SECRET in production: must be at least 32 characters and not a placeholder. Leave unset to auto-generate data/.session-secret.'
+        );
+      }
+    }
+    return envSecret;
+  }
 
   const secretFile = path.resolve(process.cwd(), 'data', '.session-secret');
   try {
@@ -19,7 +37,12 @@ function resolveSessionSecret(): string {
     fs.mkdirSync(path.dirname(secretFile), { recursive: true });
     fs.writeFileSync(secretFile, `${generated}\n`, { encoding: 'utf8', mode: 0o600 });
     return generated;
-  } catch {
+  } catch (err) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error(
+        `Failed to read or persist production session secret at ${secretFile}: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
     return crypto.randomBytes(32).toString('hex');
   }
 }

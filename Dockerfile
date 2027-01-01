@@ -1,3 +1,4 @@
+# TODO(Phase 0): pin @sha256 digest via `docker buildx imagetools inspect node:22-alpine` on a host with registry access.
 FROM node:22-alpine AS builder
 WORKDIR /app
 
