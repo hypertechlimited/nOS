@@ -27,12 +27,14 @@ import {
   getMruWindowIds,
 } from '../lib/windowManager';
 import { useWindowManager } from '../hooks/useWindowManager';
+import { agentBroker } from '../services/agentBroker';
 import { clipboardService } from '../services/clipboardService';
 import { nativeKernel } from '../services/kernel';
 import { realtimeClient } from '../services/realtimeClient';
 import { remoteBridge, type RemoteBridgeState } from '../services/remoteBridge';
 import { timerService } from '../services/timerService';
 import { workflowService } from '../services/workflowService';
+import { AgentConsentOverlay } from './shell/AgentConsentOverlay';
 import type {
   AppId,
   OsNotificationItem,
@@ -92,6 +94,21 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   const [controlOpen, setControlOpen] = useState(false);
   const [weatherOpen, setWeatherOpen] = useState(false);
   const [activeMenu, setActiveMenu] = useState<MacMenuId>(null);
+  useEffect(() => {
+    const onHumanInput = () => {
+      const s = agentBroker.getState();
+      if (s.status === 'active' && s.activeSession?.scope === 'control') {
+        agentBroker.pauseSession('User input detected');
+      }
+    };
+    window.addEventListener('pointerdown', onHumanInput, { passive: true, capture: true });
+    window.addEventListener('keydown', onHumanInput, { passive: true, capture: true });
+    return () => {
+      window.removeEventListener('pointerdown', onHumanInput, { capture: true });
+      window.removeEventListener('keydown', onHumanInput, { capture: true });
+    };
+  }, []);
+
   const [aboutOpen, setAboutOpen] = useState(false);
   const [clipboardOpen, setClipboardOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -1066,6 +1083,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
       />
 
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <AgentConsentOverlay />
 
       {aboutOpen && (
         <div

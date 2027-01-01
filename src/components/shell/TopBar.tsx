@@ -12,11 +12,13 @@ import {
   Play,
   Search,
   SlidersHorizontal,
+  Square,
   Timer,
   Video,
 } from 'lucide-react';
 import { adToBs, formatBsDate } from '../../lib/bsDate';
 import { formatBadgeCount, markAllNotificationsRead, markAppNotificationsRead } from '../../lib/notifications';
+import { agentBroker } from '../../services/agentBroker';
 import { nowPlayingService } from '../../services/nowPlayingService';
 import { formatDurationClock, timerService } from '../../services/timerService';
 import {
@@ -127,13 +129,16 @@ export const TopBar: React.FC<TopBarProps> = ({
 }) => {
   const [timerState, setTimerState] = useState(() => timerService.getState());
   const [nowPlaying, setNowPlaying] = useState(() => nowPlayingService.getSnapshot());
+  const [agentState, setAgentState] = useState(() => agentBroker.getState());
 
   useEffect(() => {
     const u1 = timerService.subscribe(() => setTimerState(timerService.getState()));
     const u2 = nowPlayingService.subscribe(() => setNowPlaying(nowPlayingService.getSnapshot()));
+    const u3 = agentBroker.subscribe(() => setAgentState(agentBroker.getState()));
     return () => {
       u1();
       u2();
+      u3();
     };
   }, []);
 
@@ -220,8 +225,43 @@ export const TopBar: React.FC<TopBarProps> = ({
         )}
       </div>
 
-      {/* Right Zone: Now Playing + Spotlight + Grouped Quick Settings + Battery + Notifs + Clock + User */}
+      {/* Right Zone: Agent Stop Pill + Now Playing + Spotlight + Grouped Quick Settings + Battery + Notifs + Clock + User */}
       <div className="flex shrink-0 items-center gap-1">
+        {(agentState.status === 'active' || agentState.status === 'paused') && agentState.activeSession && (
+          <div
+            className={`flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium ${
+              agentState.status === 'paused'
+                ? 'border-amber-400/40 bg-amber-500/20 text-amber-200'
+                : 'border-rose-400/40 bg-rose-500/20 text-rose-200'
+            }`}
+            role="status"
+            aria-live="polite"
+          >
+            <span className="max-w-[120px] truncate">
+              {agentState.status === 'paused' ? 'Paused' : agentState.activeSession.actor}
+            </span>
+            {agentState.status === 'paused' && (
+              <button
+                type="button"
+                onClick={() => agentBroker.resumeSession()}
+                className="rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] hover:bg-white/20"
+                title="Resume agent session"
+              >
+                Resume
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => agentBroker.stopSession('Stopped via TopBar kill-switch')}
+              className="flex items-center gap-0.5 rounded-md bg-rose-500/35 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-rose-500/55"
+              title="Stop active agent or remote control session"
+              aria-label="Stop active agent session"
+            >
+              <Square className="h-2.5 w-2.5 fill-current" />
+              Stop
+            </button>
+          </div>
+        )}
         {nowPlaying.active && (
           <div className="hidden md:flex h-7 items-center gap-1 rounded-lg border border-[var(--nos-border)] bg-white/[0.06] pl-1.5 pr-1 text-[11px] transition-colors hover:bg-white/10">
             <button

@@ -109,6 +109,16 @@ class NativeServiceKernel {
         restarts: 0,
         detail: 'Read auto-run · Write confirm policy active',
       },
+      {
+        id: 'agentd',
+        name: 'Agent Consent Broker (agentd)',
+        role: 'Cutefish-style MCP & remote control permission gate, auto-pause & kill-switch',
+        status: 'running',
+        startedAt: now,
+        restarts: 0,
+        detail: 'Idle · Zero active agent sessions',
+        critical: true,
+      },
     ];
 
     for (const svc of defaults) {
