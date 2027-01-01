@@ -1595,3 +1595,78 @@ describe('Phase 0 Distro Hygiene & Production Safety Guards', () => {
     assert.equal(fs.existsSync(path.resolve(process.cwd(), 'bun.lock')), false);
   });
 });
+
+import os from 'node:os';
+import { AgentConsentBroker, isScopeSatisfied } from '../src/services/agentBroker.ts';
+import { createDataBackupManifest, verifyBackupManifest } from '../server/storage.ts';
+import { CORE_APP_IDS } from '../src/lib/apps.ts';
+import { detectHalTarget } from '../src/services/hal.ts';
+
+describe('Phases 1-4 Distro Contracts & Agent Safety', () => {
+  it('enforces AgentConsentBroker consent, scope hierarchy, auto-pause, resume, and kill-switch', async () => {
+    assert.equal(isScopeSatisfied('control', 'write'), true);
+    assert.equal(isScopeSatisfied('read', 'write'), false);
+
+    const broker = new AgentConsentBroker();
+    assert.equal(broker.canExecute('read'), false);
+
+    const reqPromise = broker.requestAccess({
+      actor: 'Test MCP Agent',
+      source: 'mcp',
+      scope: 'control',
+      toolName: 'vfs.write',
+      summary: 'Write audit marker',
+      ttlSeconds: 60,
+    });
+    assert.equal(broker.getState().status, 'requesting');
+    assert.equal(broker.approveRequest(), true);
+    assert.equal(await reqPromise, true);
+    assert.equal(broker.canExecute('write'), true);
+
+    assert.equal(broker.pauseSession('User moved pointer'), true);
+    assert.equal(broker.getState().status, 'paused');
+    assert.equal(broker.canExecute('read'), false);
+
+    assert.equal(broker.resumeSession(), true);
+    assert.equal(broker.canExecute('control'), true);
+
+    broker.stopSession('TopBar Stop clicked');
+    assert.equal(broker.getState().status, 'idle');
+    assert.equal(broker.canExecute('read'), false);
+    assert.ok(broker.getState().history.length >= 4);
+  });
+
+  it('creates and verifies SHA-256 storage backup manifests and detects tampering', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nos-backup-test-'));
+    try {
+      const srcDir = path.join(tmp, 'data');
+      const outDir = path.join(tmp, 'backup');
+      fs.mkdirSync(srcDir, { recursive: true });
+      fs.writeFileSync(path.join(srcDir, 'users.json'), '{"users":[]}', 'utf8');
+      fs.writeFileSync(path.join(srcDir, '.session-secret'), 'should-not-be-copied', 'utf8');
+
+      const manifest = createDataBackupManifest(srcDir, outDir);
+      assert.equal(manifest.files.length, 1);
+      assert.equal(manifest.files[0]?.relPath, 'users.json');
+
+      const ok = verifyBackupManifest(outDir);
+      assert.equal(ok.ok, true);
+      assert.equal(ok.checked, 1);
+
+      fs.writeFileSync(path.join(outDir, 'users.json'), '{"tampered":true}', 'utf8');
+      const bad = verifyBackupManifest(outDir);
+      assert.equal(bad.ok, false);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('exposes HAL target detection, Core 11 curation, and Phase 2-4 packaging files', () => {
+    assert.equal(detectHalTarget(), 'browser-host');
+    assert.equal(CORE_APP_IDS.length, 11);
+    assert.equal(fs.existsSync(path.resolve(process.cwd(), 'packaging/tauri/Cargo.toml')), true);
+    assert.equal(fs.existsSync(path.resolve(process.cwd(), 'packaging/linux-session/nos-session.desktop')), true);
+    assert.equal(fs.existsSync(path.resolve(process.cwd(), 'packaging/distro/build-iso.sh')), true);
+    assert.equal(fs.existsSync(path.resolve(process.cwd(), 'packaging/distro/smoke-test-qemu.sh')), true);
+  });
+});
