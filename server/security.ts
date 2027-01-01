@@ -40,7 +40,8 @@ function resolveSessionSecret(): string {
   } catch (err) {
     if (process.env.NODE_ENV === 'production') {
       throw new Error(
-        `Failed to read or persist production session secret at ${secretFile}: ${err instanceof Error ? err.message : String(err)}`
+        `Failed to read or persist production session secret at ${secretFile}: ${err instanceof Error ? err.message : String(err)}`,
+        { cause: err }
       );
     }
     return crypto.randomBytes(32).toString('hex');
