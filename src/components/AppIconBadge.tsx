@@ -33,6 +33,9 @@ const BADGE_BG: Record<AppId, string> = {
   kernellogs: 'linear-gradient(145deg, #10b981 0%, #0f766e 100%)',
   messenger: 'linear-gradient(145deg, #3b82f6 0%, #2563eb 100%)',
   remote: 'linear-gradient(145deg, #f59e0b 0%, #d97706 100%)',
+  devstudio: 'linear-gradient(145deg, #6366f1 0%, #4338ca 100%)',
+  webapp: 'linear-gradient(145deg, #3b82f6 0%, #0ea5e9 100%)',
+  browser: 'linear-gradient(145deg, #0ea5e9 0%, #2563eb 100%)',
 };
 
 const SIZE_CLASSES: Record<NonNullable<AppIconBadgeProps['size']>, { box: string; radius: string; svg: string }> = {
@@ -192,6 +195,24 @@ function renderFilledGlyph(appId: AppId, cls: string) {
       return (
         <svg viewBox="0 0 24 24" fill="currentColor" className={cls}>
           <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H13v2h2.5a1 1 0 1 1 0 2h-7a1 1 0 1 1 0-2H11v-2H6.5A2.5 2.5 0 0 1 4 13.5v-8Zm6.25 2.25a.75.75 0 0 0-1.22.58v4.34a.75.75 0 0 0 1.22.58l3.15-2.17a.75.75 0 0 0 0-1.16l-3.15-2.17Z" />
+        </svg>
+      );
+    case 'devstudio':
+      return (
+        <svg viewBox="0 0 24 24" fill="currentColor" className={cls}>
+          <path d="M8.7 16.3a1 1 0 0 1-1.4 0l-4-4a1 1 0 0 1 0-1.4l4-4a1 1 0 1 1 1.4 1.4L5.42 11.6l3.3 3.3a1 1 0 0 1 0 1.4Zm6.6 0a1 1 0 0 0 1.4 0l4-4a1 1 0 0 0 0-1.4l-4-4a1 1 0 1 0-1.4 1.4l3.3 3.3-3.3 3.3a1 1 0 0 0 0 1.4Zm-4.9 2.4a1 1 0 0 0 1.25-.67l2.5-8.5a1 1 0 0 0-1.92-.56l-2.5 8.5a1 1 0 0 0 .67 1.23Z" />
+        </svg>
+      );
+    case 'webapp':
+      return (
+        <svg viewBox="0 0 24 24" fill="currentColor" className={cls}>
+          <path d="M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19Zm6.9 8.5h-3.1a14 14 0 0 0-1.1-4.8 7.5 7.5 0 0 1 4.2 4.8ZM12 4.5c.9 1.1 1.8 3.5 2 6.5h-4c.2-3 1.1-5.4 2-6.5ZM9.3 6.2A14 14 0 0 0 8.2 11H5.1a7.5 7.5 0 0 1 4.2-4.8ZM5.1 13h3.1c.2 1.8.6 3.5 1.1 4.8A7.5 7.5 0 0 1 5.1 13Zm6.9 6.5c-.9-1.1-1.8-3.5-2-6.5h4c-.2 3-1.1 5.4-2 6.5Zm2.7-1.7a14 14 0 0 0 1.1-4.8h3.1a7.5 7.5 0 0 1-4.2 4.8Z" />
+        </svg>
+      );
+    case 'browser':
+      return (
+        <svg viewBox="0 0 24 24" fill="currentColor" className={cls}>
+          <path d="M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19Zm3.6 5.9-2.2 5.4a1 1 0 0 1-.54.54l-5.4 2.2a.45.45 0 0 1-.58-.58l2.2-5.4a1 1 0 0 1 .54-.54l5.4-2.2a.45.45 0 0 1 .58.58ZM12 10.9a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2Z" />
         </svg>
       );
   }

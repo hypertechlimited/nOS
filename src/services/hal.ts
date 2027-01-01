@@ -1,4 +1,10 @@
-import type { HalCapabilitiesSnapshot, HalTarget } from '../types/os';
+import type {
+  HalCapabilitiesSnapshot,
+  HalLocationReading,
+  HalNetworkFetchOptions,
+  HalNetworkFetchResult,
+  HalTarget,
+} from '../types/os';
 
 export interface HalPowerController {
   readonly supported: boolean;
@@ -12,6 +18,19 @@ export interface HalNetworkController {
   readonly supported: boolean;
   isOnline: () => boolean;
   getConnectionType: () => string | null;
+  fetch: (url: string, opts?: HalNetworkFetchOptions) => Promise<HalNetworkFetchResult>;
+}
+
+export interface HalLocationOptions {
+  precision?: 'exact' | 'coarse';
+  highAccuracy?: boolean;
+  timeoutMs?: number;
+  maximumAgeMs?: number;
+}
+
+export interface HalLocationController {
+  readonly supported: boolean;
+  getCurrentPosition: (opts?: HalLocationOptions) => Promise<HalLocationReading>;
 }
 
 export interface HalAudioController {
@@ -50,12 +69,67 @@ export interface PlatformHAL {
   subscribe: (fn: () => void) => () => void;
   power: HalPowerController;
   network: HalNetworkController;
+  location: HalLocationController;
   audio: HalAudioController;
   display: HalDisplayController;
   storage: HalStorageController;
   pty: HalPtyController;
   launcher: HalLauncherController;
   auth: HalAuthController;
+}
+
+export function normalizeLocationReading(
+  raw: Omit<HalLocationReading, 'precision'>,
+  precision: 'exact' | 'coarse' = 'exact'
+): HalLocationReading {
+  if (precision === 'coarse') {
+    return {
+      ...raw,
+      latitude: Math.round(raw.latitude * 100) / 100,
+      longitude: Math.round(raw.longitude * 100) / 100,
+      accuracyMeters: Math.max(1100, raw.accuracyMeters ?? 1100),
+      altitudeMeters: null,
+      headingDeg: null,
+      speedMps: null,
+      precision: 'coarse',
+    };
+  }
+  return {
+    ...raw,
+    precision: 'exact',
+  };
+}
+
+export function assertSafeClientHttpUrl(rawUrl: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(String(rawUrl || '').trim());
+  } catch {
+    throw new Error('Invalid URL format.');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Only http:// and https:// URLs are permitted.');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('Embedded URL credentials are not permitted.');
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    !host ||
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '::1' ||
+    host === '0.0.0.0' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^169\.254\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+  ) {
+    throw new Error('Local or private network addresses are blocked.');
+  }
+  return parsed;
 }
 
 interface TauriInternalsLike {
@@ -147,10 +221,155 @@ class BrowserHostHAL implements PlatformHAL {
 
   network: HalNetworkController = {
     supported: true,
-    isOnline: () => (typeof navigator !== 'undefined' ? navigator.onLine : true),
+    isOnline: () => (typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean' ? navigator.onLine : true),
     getConnectionType: () => {
       const nav = typeof navigator !== 'undefined' ? (navigator as Navigator & { connection?: { effectiveType?: string } }) : null;
       return nav?.connection?.effectiveType || null;
+    },
+    fetch: async (url: string, opts: HalNetworkFetchOptions = {}): Promise<HalNetworkFetchResult> => {
+      const parsed = assertSafeClientHttpUrl(url);
+      const method = String(opts.method || 'GET').trim().toUpperCase();
+      const timeoutMs = Math.max(1000, Math.min(12000, Number(opts.timeoutMs) || 8000));
+      const t0 = Date.now();
+
+      try {
+        const proxyRes = await fetch('/api/net/fetch', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'nOS',
+          },
+          body: JSON.stringify({
+            url: parsed.toString(),
+            method,
+            headers: opts.headers,
+            body: opts.body,
+            timeoutMs,
+          }),
+          signal: AbortSignal.timeout(timeoutMs + 1500),
+        });
+
+        // Static-host fallback only when /api/net/fetch route does not exist
+        if (proxyRes.status !== 404) {
+          const payload = (await proxyRes.json().catch(() => null)) as
+            | (Omit<HalNetworkFetchResult, 'transport'> & { error?: string })
+            | null;
+          if (!proxyRes.ok) {
+            throw new Error(payload?.error || `Network proxy returned HTTP ${proxyRes.status}.`);
+          }
+          if (!payload) {
+            throw new Error('Empty response from network proxy.');
+          }
+          return { ...payload, transport: 'server-proxy' };
+        }
+      } catch (err) {
+        if (err instanceof Error && !/Failed to fetch|NetworkError|404/i.test(err.message)) {
+          throw err;
+        }
+      }
+
+      // Direct fetch fallback for static PWA deployments without a Node backend
+      const directRes = await fetch(parsed.toString(), {
+        method,
+        headers: opts.headers,
+        body: method !== 'GET' && method !== 'HEAD' ? opts.body : undefined,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      const headers: Record<string, string> = {};
+      directRes.headers.forEach((v, k) => {
+        headers[k] = v;
+      });
+      const text = method === 'HEAD' ? '' : await directRes.text();
+      const maxLen = 1024 * 1024;
+      const truncated = text.length > maxLen;
+      return {
+        ok: directRes.ok,
+        status: directRes.status,
+        statusText: directRes.statusText,
+        finalUrl: directRes.url || parsed.toString(),
+        headers,
+        body: truncated ? text.slice(0, maxLen) : text,
+        truncated,
+        elapsedMs: Date.now() - t0,
+        transport: 'direct-fetch',
+      };
+    },
+  };
+
+  location: HalLocationController = {
+    get supported() {
+      return (
+        detectHalTarget() === 'desktop-tauri' ||
+        detectHalTarget() === 'linux-session' ||
+        (typeof navigator !== 'undefined' && 'geolocation' in navigator && typeof navigator.geolocation?.getCurrentPosition === 'function')
+      );
+    },
+    getCurrentPosition: async (opts: HalLocationOptions = {}): Promise<HalLocationReading> => {
+      const precision = opts.precision === 'coarse' ? 'coarse' : 'exact';
+      const timeoutMs = Math.max(2000, Math.min(20000, Number(opts.timeoutMs) || 10000));
+
+      if (this.target === 'desktop-tauri' || this.target === 'linux-session') {
+        const nativeLoc = await this.invokeTauri<{
+          latitude?: number;
+          longitude?: number;
+          accuracyMeters?: number;
+          altitudeMeters?: number | null;
+          timestamp?: number;
+        }>('nos_get_location', { highAccuracy: Boolean(opts.highAccuracy), timeoutMs });
+        if (nativeLoc && typeof nativeLoc.latitude === 'number' && typeof nativeLoc.longitude === 'number') {
+          return normalizeLocationReading(
+            {
+              latitude: nativeLoc.latitude,
+              longitude: nativeLoc.longitude,
+              accuracyMeters: nativeLoc.accuracyMeters ?? null,
+              altitudeMeters: nativeLoc.altitudeMeters ?? null,
+              headingDeg: null,
+              speedMps: null,
+              timestamp: nativeLoc.timestamp ?? Date.now(),
+              source: this.target === 'linux-session' ? 'linux-geoclue2' : 'tauri-native',
+            },
+            precision
+          );
+        }
+      }
+
+      if (typeof navigator === 'undefined' || !navigator.geolocation?.getCurrentPosition) {
+        throw new Error('Geolocation API is not available on this host.');
+      }
+
+      return new Promise<HalLocationReading>((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            resolve(
+              normalizeLocationReading(
+                {
+                  latitude: pos.coords.latitude,
+                  longitude: pos.coords.longitude,
+                  accuracyMeters: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null,
+                  altitudeMeters: pos.coords.altitude !== null && Number.isFinite(pos.coords.altitude) ? pos.coords.altitude : null,
+                  headingDeg: pos.coords.heading !== null && Number.isFinite(pos.coords.heading) ? pos.coords.heading : null,
+                  speedMps: pos.coords.speed !== null && Number.isFinite(pos.coords.speed) ? pos.coords.speed : null,
+                  timestamp: pos.timestamp || Date.now(),
+                  source: 'browser-geolocation',
+                },
+                precision
+              )
+            );
+          },
+          (err) => {
+            if (err.code === 1) reject(new Error('Location permission was denied by the user or browser.'));
+            else if (err.code === 2) reject(new Error('Location position is currently unavailable.'));
+            else if (err.code === 3) reject(new Error('Location request timed out.'));
+            else reject(new Error(err.message || 'Unable to acquire location.'));
+          },
+          {
+            enableHighAccuracy: Boolean(opts.highAccuracy && precision === 'exact'),
+            timeout: timeoutMs,
+            maximumAge: Math.max(0, Number(opts.maximumAgeMs) || 30_000),
+          }
+        );
+      });
     },
   };
 
@@ -255,11 +474,13 @@ class BrowserHostHAL implements PlatformHAL {
       sharedArrayBuffer: typeof SharedArrayBuffer !== 'undefined',
       wakeLockSupported: this.power.isWakeLockSupported(),
       wakeLockActive: this.power.isWakeLockActive(),
+      geolocationSupported: this.location.supported,
       storageUsageBytes: quota.usageBytes,
       storageQuotaBytes: quota.quotaBytes,
       controllers: {
         power: this.power.supported || this.target === 'linux-session',
         network: this.network.supported,
+        location: this.location.supported,
         audio: this.audio.supported,
         display: this.display.supported,
         storage: this.storage.supported,

@@ -331,7 +331,7 @@ export const ExpressiveCard: React.FC<ExpressiveCardProps> = ({
       className={`rounded-2xl border border-[var(--nos-border)] bg-white/[0.03] ${
         reducedMotion
           ? 'transition-colors duration-0'
-          : 'transition-[transform,border-color,background-color,box-shadow] duration-[var(--nos-spring-ms)] ease-[var(--nos-ease)]'
+          : 'transition-[transform,scale,translate,border-color,background-color,box-shadow] duration-[var(--nos-spring-ms)] ease-[var(--nos-ease)]'
       } hover:border-[var(--nos-border-strong)] hover:bg-white/[0.06] ${className}`}
     >
       {children}
@@ -398,7 +398,7 @@ export const ShapeIcon: React.FC<{ shapeId: string; className?: string; strokeWi
   className = 'h-4 w-4',
   strokeWidth = 1.9,
 }) => {
-  const def = SHAPE_MAP[shapeId];
+  const def = SHAPE_MAP[shapeId] || SHAPE_MAP.squircle;
   if (!def) return null;
   return (
     <svg

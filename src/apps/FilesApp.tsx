@@ -1339,6 +1339,7 @@ export const FilesApp: React.FC<AppRuntimeProps> = ({
 
       <QuickLookModal
         entry={quickLookEntry}
+        initialQuery={query}
         hasPrev={quickLookIdx > 0}
         hasNext={quickLookIdx >= 0 && quickLookIdx < filtered.length - 1}
         onPrev={() => {

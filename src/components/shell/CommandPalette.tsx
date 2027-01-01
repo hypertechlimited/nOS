@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { APP_REGISTRY, findAppForFile } from '../../lib/apps';
 import { parseNlCommand } from '../../lib/nlCommandParser';
+import { THEME_REGISTRY } from '../../lib/themes';
 import { vfsSearch } from '../../lib/vfs';
 import { clipboardService } from '../../services/clipboardService';
 import { executeMcpTool } from '../../services/mcpTools';
@@ -425,13 +426,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         },
       }));
 
-    const themes: Array<{ id: ThemeId; label: string; isLight?: boolean }> = [
-      { id: 'liquid', label: 'Switch Theme: Liquid AI' },
-      { id: 'midnight', label: 'Switch Theme: Midnight' },
-      { id: 'ocean', label: 'Switch Theme: Ocean' },
-      { id: 'sunset', label: 'Switch Theme: Sunset' },
-      { id: 'paper', label: 'Switch Theme: Paper (Light)', isLight: true },
-    ];
+    const themes: Array<{ id: ThemeId; label: string; isLight?: boolean }> = THEME_REGISTRY.map((t) => ({
+      id: t.id,
+      label: `Switch Theme: ${t.name}${t.isLight ? ' (Light)' : ''}`,
+      isLight: t.isLight,
+    }));
 
     const actionItems = [
       {

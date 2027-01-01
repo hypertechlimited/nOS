@@ -22,6 +22,21 @@ import {
   computeSnapDetachPosition,
   detectSnapZone,
 } from '../src/lib/windowManager.ts';
+import {
+  THEME_GROUPS,
+  THEME_IDS,
+  THEME_MAP,
+  THEME_META_COLORS,
+  THEME_REGISTRY,
+  getThemeMeta,
+  getThemeToggleTarget,
+  isLightTheme,
+} from '../src/lib/themes.ts';
+import {
+  computeFlipDelta,
+  computeGhostTransform,
+  resolveLayoutMorphMs,
+} from '../src/lib/windowMotion.ts';
 import { computeSyncDiff } from '../src/lib/syncLogic.ts';
 
 describe('nOS 2.0 Security & Path Confinement', () => {
@@ -1669,3 +1684,214 @@ describe('Phases 1-4 Distro Contracts & Agent Safety', () => {
     assert.equal(fs.existsSync(path.resolve(process.cwd(), 'packaging/distro/smoke-test-qemu.sh')), true);
   });
 });
+
+describe('Theme Registry & FLIP Snap Motion', () => {
+  it('defines all 9 themes with valid hex colors, polarity pairs, and meta colors', () => {
+    const expected = [
+      'liquid',
+      'atelier',
+      'parchment',
+      'aurora',
+      'graphite',
+      'midnight',
+      'ocean',
+      'sunset',
+      'paper',
+    ];
+    assert.deepEqual([...THEME_IDS].sort(), [...expected].sort());
+    assert.equal(THEME_REGISTRY.length, expected.length);
+    assert.equal(THEME_GROUPS.length, 3);
+
+    const hexRe = /^#[0-9a-f]{6}$/i;
+    for (const meta of THEME_REGISTRY) {
+      assert.equal(THEME_MAP[meta.id], meta);
+      assert.match(meta.bgHex, hexRe);
+      assert.match(meta.surfaceHex, hexRe);
+      assert.match(meta.primaryHex, hexRe);
+      assert.match(meta.accentHex, hexRe);
+      assert.match(meta.textHex, hexRe);
+      assert.equal(THEME_META_COLORS[meta.id], meta.bgHex);
+
+      const pair = THEME_MAP[meta.pairId];
+      assert.ok(pair, `pairId ${meta.pairId} should exist for ${meta.id}`);
+      assert.notEqual(pair.isLight, meta.isLight, `${meta.id} pairId should flip light/dark polarity`);
+      assert.equal(getThemeToggleTarget(meta.id), meta.pairId);
+    }
+
+    assert.equal(isLightTheme('parchment'), true);
+    assert.equal(isLightTheme('paper'), true);
+    assert.equal(isLightTheme('atelier'), false);
+    assert.equal(isLightTheme('liquid'), false);
+    assert.equal(getThemeToggleTarget('atelier'), 'parchment');
+    assert.equal(getThemeToggleTarget('parchment'), 'atelier');
+    assert.equal(getThemeMeta('nonexistent').id, 'liquid');
+  });
+
+  it('computes FLIP transform deltas accurately and ignores negligible or invalid bounds', () => {
+    const delta = computeFlipDelta(
+      { x: 100, y: 80, width: 640, height: 480 },
+      { x: 0, y: 0, width: 320, height: 960 }
+    );
+    assert.ok(delta);
+    assert.equal(delta.dx, 100);
+    assert.equal(delta.dy, 80);
+    assert.equal(delta.sx, 2);
+    assert.equal(delta.sy, 0.5);
+    assert.equal(delta.transform, 'translate3d(100px, 80px, 0) scale(2, 0.5)');
+
+    assert.equal(
+      computeFlipDelta({ x: 10, y: 10, width: 500, height: 400 }, { x: 10.4, y: 10.2, width: 501, height: 400 }),
+      null
+    );
+    assert.equal(computeFlipDelta(null, { x: 0, y: 0, width: 400, height: 300 }), null);
+    assert.equal(
+      computeFlipDelta({ x: 0, y: 0, width: 0, height: 300 }, { x: 0, y: 0, width: 400, height: 300 }),
+      null
+    );
+    assert.equal(
+      computeFlipDelta({ x: Number.NaN, y: 0, width: 400, height: 300 }, { x: 0, y: 0, width: 400, height: 300 }),
+      null
+    );
+  });
+
+  it('computes snap ghost transforms and caps layout morph durations', () => {
+    const ghost = computeGhostTransform({ x: 720.4, y: 40.2, width: 719.6, height: 800.1 }, 1440, 900);
+    assert.equal(ghost.transform, 'translate3d(720px, 40px, 0)');
+    assert.equal(ghost.width, 720);
+    assert.equal(ghost.height, 800);
+
+    assert.equal(resolveLayoutMorphMs(240, true), 0);
+    assert.equal(resolveLayoutMorphMs(Number.NaN, false), 0);
+    assert.equal(resolveLayoutMorphMs(100, false), 180);
+    assert.equal(resolveLayoutMorphMs(240, false), 276);
+    assert.equal(resolveLayoutMorphMs(500, false), 340);
+  });
+});
+
+import {
+  isPrivateOrReservedIp,
+  sanitizeProxyHeaders,
+  sanitizeProxyMethod,
+  validateExternalUrl,
+} from '../server/net.ts';
+import {
+  assertSafeClientHttpUrl,
+  normalizeLocationReading,
+} from '../src/services/hal.ts';
+import {
+  generateNosSdkClientScript,
+  handleNosSdkRequest,
+} from '../src/services/nosSdk.ts';
+
+describe('Kore Native Modules: kore.net & kore.location', () => {
+  it('blocks private, loopback, metadata, and non-HTTP URLs in server/net.ts and hal.ts', () => {
+    assert.equal(isPrivateOrReservedIp('127.0.0.1'), true);
+    assert.equal(isPrivateOrReservedIp('10.24.1.5'), true);
+    assert.equal(isPrivateOrReservedIp('172.16.0.1'), true);
+    assert.equal(isPrivateOrReservedIp('192.168.1.10'), true);
+    assert.equal(isPrivateOrReservedIp('169.254.169.254'), true);
+    assert.equal(isPrivateOrReservedIp('::1'), true);
+    assert.equal(isPrivateOrReservedIp('::ffff:127.0.0.1'), true);
+    assert.equal(isPrivateOrReservedIp('fc00::1'), true);
+    assert.equal(isPrivateOrReservedIp('fe80::1'), true);
+    assert.equal(isPrivateOrReservedIp('8.8.8.8'), false);
+    assert.equal(isPrivateOrReservedIp('1.1.1.1'), false);
+
+    assert.equal(validateExternalUrl('https://api.open-meteo.com/v1/forecast').hostname, 'api.open-meteo.com');
+    assert.throws(() => validateExternalUrl('http://localhost:3000/api/auth/status'));
+    assert.throws(() => validateExternalUrl('http://169.254.169.254/latest/meta-data'));
+    assert.throws(() => validateExternalUrl('https://user:pass@example.com/'));
+    assert.throws(() => validateExternalUrl('file:///etc/passwd'));
+
+    assert.equal(assertSafeClientHttpUrl('https://example.com/data.json').hostname, 'example.com');
+    assert.throws(() => assertSafeClientHttpUrl('http://192.168.0.1/admin'));
+    assert.throws(() => assertSafeClientHttpUrl('javascript:alert(1)'));
+
+    assert.equal(sanitizeProxyMethod('post'), 'POST');
+    assert.throws(() => sanitizeProxyMethod('TRACE'));
+
+    const cleanHeaders = sanitizeProxyHeaders({
+      Accept: 'application/json',
+      Cookie: 'nos_session=secret',
+      Authorization: 'Bearer secret',
+      'X-Forwarded-For': '127.0.0.1',
+      'X-Custom': 'ok',
+    });
+    assert.deepEqual(cleanHeaders, { Accept: 'application/json', 'X-Custom': 'ok' });
+  });
+
+  it('normalizes exact vs coarse location readings cleanly for privacy', () => {
+    const raw = {
+      latitude: 27.717245,
+      longitude: 85.323961,
+      accuracyMeters: 18,
+      altitudeMeters: 1350,
+      headingDeg: 90,
+      speedMps: 1.5,
+      timestamp: 1700000000000,
+      source: 'browser-geolocation' as const,
+    };
+
+    const exact = normalizeLocationReading(raw, 'exact');
+    assert.equal(exact.precision, 'exact');
+    assert.equal(exact.latitude, 27.717245);
+    assert.equal(exact.altitudeMeters, 1350);
+
+    const coarse = normalizeLocationReading(raw, 'coarse');
+    assert.equal(coarse.precision, 'coarse');
+    assert.equal(coarse.latitude, 27.72);
+    assert.equal(coarse.longitude, 85.32);
+    assert.equal(coarse.accuracyMeters, 1100);
+    assert.equal(coarse.altitudeMeters, null);
+    assert.equal(coarse.headingDeg, null);
+    assert.equal(coarse.speedMps, null);
+  });
+
+  it('gates kore.net and kore.location behind kernel capabilities in nosSdk', async () => {
+    const clientJs = generateNosSdkClientScript('kore-test');
+    assert.ok(clientJs.includes('kore:'));
+    assert.ok(clientJs.includes('kore.net.fetch'));
+    assert.ok(clientJs.includes('kore.location.current'));
+
+    const deniedNet = await handleNosSdkRequest(
+      { __nosSdk: true, id: '1', method: 'kore.net.status' },
+      {
+        appId: 'sandbox-unprivileged',
+        title: 'Test',
+        theme: 'liquid',
+        scheme: 'dark',
+        capabilities: ['storage'],
+      }
+    );
+    assert.equal(deniedNet.ok, false);
+    assert.match(deniedNet.error || '', /missing "network" capability/);
+
+    const deniedLoc = await handleNosSdkRequest(
+      { __nosSdk: true, id: '2', method: 'kore.location.current' },
+      {
+        appId: 'sandbox-unprivileged',
+        title: 'Test',
+        theme: 'liquid',
+        scheme: 'dark',
+        capabilities: ['network'],
+      }
+    );
+    assert.equal(deniedLoc.ok, false);
+    assert.match(deniedLoc.error || '', /missing "location" capability/);
+
+    const allowedNetStatus = await handleNosSdkRequest(
+      { __nosSdk: true, id: '3', method: 'kore.net.status' },
+      {
+        appId: 'sandbox-net-app',
+        title: 'Net App',
+        theme: 'liquid',
+        scheme: 'dark',
+        capabilities: ['network'],
+      }
+    );
+    assert.equal(allowedNetStatus.ok, true);
+    assert.equal(typeof (allowedNetStatus.result as { online: boolean }).online, 'boolean');
+  });
+});
+
+

@@ -26,8 +26,17 @@ import {
   Sun,
   X,
 } from 'lucide-react';
+import { getThemeMeta, getThemeToggleTarget, isLightTheme } from '../../lib/themes';
 import { clipboardService } from '../../services/clipboardService';
-import type { AppId, GlassMode, SnapZone, UserSettings, WindowLaunchArgs, WindowState } from '../../types/os';
+import type {
+  AppId,
+  GlassMode,
+  SnapPreviewZone,
+  SnapZone,
+  UserSettings,
+  WindowLaunchArgs,
+  WindowState,
+} from '../../types/os';
 
 export type MacMenuId = 'file' | 'edit' | 'view' | 'window' | 'help' | null;
 
@@ -39,6 +48,7 @@ interface MenuItemSpec {
   disabled?: boolean;
   danger?: boolean;
   dividerBefore?: boolean;
+  previewZone?: SnapPreviewZone;
   action: () => void;
 }
 
@@ -56,6 +66,7 @@ interface MacMenuBarProps {
   onTileWindows: () => void;
   onResetAllBounds: () => void;
   onSnapWindow: (id: string, side: SnapZone) => void;
+  onPreviewSnapZone?: (zone: SnapPreviewZone) => void;
   onMinimizeWindow: (id: string) => void;
   onToggleMaximize: (id: string) => void;
   onCloseWindow: (id: string) => void;
@@ -80,6 +91,7 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = ({
   onTileWindows,
   onResetAllBounds,
   onSnapWindow,
+  onPreviewSnapZone,
   onMinimizeWindow,
   onToggleMaximize,
   onCloseWindow,
@@ -87,9 +99,23 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = ({
   onOpenAbout,
   onNotify,
 }) => {
-  const close = () => onSelectMenu(null);
+  const close = () => {
+    onPreviewSnapZone?.(null);
+    onSelectMenu(null);
+  };
   const hasWin = Boolean(focusedWindow && !focusedWindow.minimized);
-  const isLight = settings.theme === 'paper';
+  const isLight = isLightTheme(settings.theme);
+  const toggleTarget = getThemeToggleTarget(settings.theme);
+  const toggleTargetMeta = getThemeMeta(toggleTarget);
+
+  React.useEffect(() => {
+    if (activeMenu !== 'window') {
+      onPreviewSnapZone?.(null);
+    }
+    return () => {
+      onPreviewSnapZone?.(null);
+    };
+  }, [activeMenu, onPreviewSnapZone]);
 
   const cycleGlass = () => {
     const idx = GLASS_ORDER.indexOf(settings.glassMode);
@@ -216,10 +242,10 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = ({
       items: [
         {
           id: 'toggle-theme',
-          label: isLight ? 'Switch to Liquid Dark' : 'Switch to Paper Light',
+          label: `Switch to ${toggleTargetMeta.name}`,
           icon: isLight ? Moon : Sun,
           action: () => {
-            void onUpdateSettings({ theme: isLight ? 'liquid' : 'paper' });
+            void onUpdateSettings({ theme: toggleTarget });
           },
         },
         {
@@ -286,6 +312,7 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = ({
           shortcut: '⌥↑',
           icon: Maximize2,
           disabled: !hasWin,
+          previewZone: focusedWindow?.maximized ? null : 'maximize',
           action: () => {
             if (focusedWindow) onToggleMaximize(focusedWindow.id);
           },
@@ -297,6 +324,7 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = ({
           icon: Columns2,
           disabled: !hasWin,
           dividerBefore: true,
+          previewZone: 'left',
           action: () => {
             if (focusedWindow) onSnapWindow(focusedWindow.id, 'left');
           },
@@ -307,6 +335,7 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = ({
           shortcut: '⌥→',
           icon: Columns2,
           disabled: !hasWin,
+          previewZone: 'right',
           action: () => {
             if (focusedWindow) onSnapWindow(focusedWindow.id, 'right');
           },
@@ -317,6 +346,7 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = ({
           shortcut: '⌥1',
           icon: LayoutGrid,
           disabled: !hasWin,
+          previewZone: 'top-left',
           action: () => {
             if (focusedWindow) onSnapWindow(focusedWindow.id, 'top-left');
           },
@@ -327,6 +357,7 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = ({
           shortcut: '⌥2',
           icon: LayoutGrid,
           disabled: !hasWin,
+          previewZone: 'top-right',
           action: () => {
             if (focusedWindow) onSnapWindow(focusedWindow.id, 'top-right');
           },
@@ -337,6 +368,7 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = ({
           shortcut: '⌥3',
           icon: LayoutGrid,
           disabled: !hasWin,
+          previewZone: 'bottom-left',
           action: () => {
             if (focusedWindow) onSnapWindow(focusedWindow.id, 'bottom-left');
           },
@@ -347,6 +379,7 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = ({
           shortcut: '⌥4',
           icon: LayoutGrid,
           disabled: !hasWin,
+          previewZone: 'bottom-right',
           action: () => {
             if (focusedWindow) onSnapWindow(focusedWindow.id, 'bottom-right');
           },
@@ -450,6 +483,7 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = ({
               <div
                 role="menu"
                 aria-label={`${menu.label} menu`}
+                onMouseLeave={() => onPreviewSnapZone?.(null)}
                 className="nos-glass-strong nos-menu-enter absolute left-0 top-8 z-[80] max-h-[calc(100vh-56px)] min-w-[228px] overflow-y-auto overscroll-contain rounded-xl p-1.5 text-[11px] shadow-2xl"
               >
                 {menu.items.map((item) => {
@@ -461,6 +495,21 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = ({
                         type="button"
                         role="menuitem"
                         disabled={item.disabled}
+                        onMouseEnter={() => {
+                          if (!item.disabled && item.previewZone !== undefined) {
+                            onPreviewSnapZone?.(item.previewZone);
+                          } else {
+                            onPreviewSnapZone?.(null);
+                          }
+                        }}
+                        onFocus={() => {
+                          if (!item.disabled && item.previewZone !== undefined) {
+                            onPreviewSnapZone?.(item.previewZone);
+                          }
+                        }}
+                        onBlur={() => {
+                          if (item.previewZone) onPreviewSnapZone?.(null);
+                        }}
                         onClick={() => {
                           close();
                           item.action();

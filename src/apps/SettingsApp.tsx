@@ -1,30 +1,60 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Accessibility,
   Clock3,
   Cpu,
   Image as ImageIcon,
+  Keyboard,
   Layout,
   Menu,
   Monitor,
+  MousePointer2,
   Palette,
+  Printer,
   RefreshCw,
   RotateCcw,
   Shield,
+  Sun,
   Trash2,
   Upload,
   UserPlus,
   Volume2,
+  Wifi,
   X,
 } from 'lucide-react';
 import { apiFetch, formatBytes } from '../lib/api';
 import { APP_REGISTRY } from '../lib/apps';
 import { BS_MONTHS, adPartsToBs, adToBs, bsToAd, formatBsDate, utcDateToIsoAdKey } from '../lib/bsDate';
-import { SPRING_PRESETS, stepSpring, type SpringPresetId } from '../lib/physics';
+import {
+  CURATED_SEED_SWATCHES,
+  buildSeedPalette,
+  extractSeedFromWallpaper,
+  type SeedPalette,
+} from '../lib/colorExtract';
+import {
+  MOTION_EXPRESSIONS,
+  SPRING_PRESETS,
+  stepSpring,
+  type MotionExpression,
+  type SpringPresetId,
+} from '../lib/physics';
+import { THEME_GROUPS, THEME_REGISTRY, isLightTheme } from '../lib/themes';
+import { GLASS_OPACITY_BY_MODE } from '../lib/windowManager';
 import { vfsGetStorageUsage } from '../lib/vfs';
 import { AppIconBadge } from '../components/AppIconBadge';
 import { AVATAR_GRADIENTS, AVATAR_PRESETS, AvatarBadge } from '../components/AvatarBadge';
 import { OsCheckbox, OsSegmented, OsSlider, OsSwitch } from '../components/ui/ExpressiveControls';
 import { VectorWallpaper } from '../components/VectorWallpaper';
+import { PWAInstallButton } from '../components/shell/PWAInstallButton';
+import {
+  AccessibilitySettingsSection,
+  DisplaySettingsSection,
+  KeyboardSettingsSection,
+  MouseSettingsSection,
+  NativeCapabilitiesGrid,
+  PrinterSettingsSection,
+  WirelessSettingsSection,
+} from '../components/settings/SystemControlSections';
 import { createStaticSystemInfo, isStaticMode, NOS_VERSION } from '../lib/staticMode';
 import {
   DEFAULT_LOCALE,
@@ -33,23 +63,23 @@ import {
   type GlassMode,
   type PublicSessionDescriptor,
   type PublicUser,
+  type SeedMode,
   type SoundPack,
   type StorageUsageSummary,
   type SystemInfo,
-  type ThemeId,
 } from '../types/os';
 
 const BLUR_PRESETS: Array<{ id: string; label: string; px: number }> = [
   { id: 'crisp', label: 'Crisp', px: 6 },
-  { id: 'balanced', label: 'Balanced', px: 20 },
+  { id: 'balanced', label: 'Smooth', px: 22 },
   { id: 'frosted', label: 'Frosted', px: 28 },
   { id: 'ultra', label: 'Ultra', px: 36 },
 ];
 
 const DEFAULT_BLUR_BY_GLASS: Record<GlassMode, number> = {
-  clear: 14,
+  clear: 16,
   balanced: 22,
-  solid: 28,
+  solid: 12,
 };
 
 function summarizeUserAgent(ua: string): string {
@@ -69,10 +99,29 @@ function summarizeUserAgent(ua: string): string {
   return os ? `${browser} on ${os}` : browser;
 }
 
-type SectionId = 'appearance' | 'wallpaper' | 'region' | 'sound' | 'dock' | 'runtime' | 'account';
+type SectionId =
+  | 'appearance'
+  | 'wallpaper'
+  | 'display'
+  | 'dock'
+  | 'wireless'
+  | 'mouse'
+  | 'keyboard'
+  | 'printers'
+  | 'sound'
+  | 'region'
+  | 'accessibility'
+  | 'runtime'
+  | 'account';
 
 function normalizeTabArg(tab?: string): SectionId {
   if (tab === 'datetime' || tab === 'region') return 'region';
+  if (tab === 'network' || tab === 'bluetooth' || tab === 'wifi' || tab === 'wireless') return 'wireless';
+  if (tab === 'printer' || tab === 'printers' || tab === 'devices') return 'printers';
+  if (tab === 'a11y' || tab === 'accessibility') return 'accessibility';
+  if (tab === 'trackpad' || tab === 'mouse') return 'mouse';
+  if (tab === 'input' || tab === 'keyboard') return 'keyboard';
+  if (tab === 'brightness' || tab === 'display') return 'display';
   if (
     tab === 'appearance' ||
     tab === 'wallpaper' ||
@@ -105,14 +154,6 @@ const WALLPAPERS = [
   { id: 'horizon', label: 'Horizon', url: `${BASE_URL}wallpapers/horizon.jpg`, isVector: false },
   { id: 'aurora', label: 'Aurora', url: `${BASE_URL}wallpapers/aurora.jpg`, isVector: false },
   { id: 'dune', label: 'Dune', url: `${BASE_URL}wallpapers/dune.jpg`, isVector: false },
-];
-
-const THEMES: Array<{ id: ThemeId; name: string; swatch: string; desc: string }> = [
-  { id: 'liquid', name: 'Liquid AI', swatch: '#6da8ff', desc: 'Translucent slate glass with cool cobalt sheen' },
-  { id: 'paper', name: 'Paper (Light)', swatch: '#2563eb', desc: 'Clean daylight workspace with crisp slate ink' },
-  { id: 'midnight', name: 'Midnight', swatch: '#818cf8', desc: 'Deep indigo-obsidian for focus sessions' },
-  { id: 'ocean', name: 'Ocean', swatch: '#22d3ee', desc: 'Crisp marine teal and emerald highlights' },
-  { id: 'sunset', name: 'Sunset', swatch: '#fb923c', desc: 'Warm dusk plum with amber accents' },
 ];
 
 export const SettingsApp: React.FC<AppRuntimeProps> = ({
@@ -151,9 +192,23 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
   const [sessions, setSessions] = useState<PublicSessionDescriptor[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const avatarUploadRef = useRef<HTMLInputElement | null>(null);
+  const wallpaperUploadRef = useRef<HTMLInputElement | null>(null);
+  const [extractedSeed, setExtractedSeed] = useState<SeedPalette>(() =>
+    buildSeedPalette('#6da8ff', isLightTheme(settings.theme))
+  );
 
   const isMobile = layoutMode === 'mobile';
   const locale = settings.locale || DEFAULT_LOCALE;
+
+  useEffect(() => {
+    let cancelled = false;
+    void extractSeedFromWallpaper(settings.wallpaper, settings.theme).then((p) => {
+      if (!cancelled) setExtractedSeed(p);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [settings.wallpaper, settings.theme]);
 
   useEffect(() => {
     if (args?.tab) {
@@ -291,40 +346,72 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
     }
   };
 
-  const navItems: Array<{ id: SectionId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-    { id: 'appearance', label: 'Appearance', icon: Palette },
-    { id: 'wallpaper', label: 'Wallpaper', icon: ImageIcon },
-    { id: 'region', label: 'Date & Time', icon: Clock3 },
-    { id: 'sound', label: 'Sound', icon: Volume2 },
-    { id: 'dock', label: 'Desktop & Dock', icon: Layout },
-    { id: 'runtime', label: 'Runtime & PWA', icon: Cpu },
-    { id: 'account', label: 'Avatar & Account', icon: Shield },
+  const navGroups: Array<{
+    title: string;
+    items: Array<{ id: SectionId; label: string; icon: React.ComponentType<{ className?: string }> }>;
+  }> = [
+    {
+      title: 'Personalize',
+      items: [
+        { id: 'appearance', label: 'Appearance', icon: Palette },
+        { id: 'wallpaper', label: 'Wallpaper', icon: ImageIcon },
+        { id: 'display', label: 'Display', icon: Sun },
+        { id: 'dock', label: 'Desktop & Dock', icon: Layout },
+      ],
+    },
+    {
+      title: 'Hardware & Input',
+      items: [
+        { id: 'wireless', label: 'Wireless & Devices', icon: Wifi },
+        { id: 'mouse', label: 'Mouse & Trackpad', icon: MousePointer2 },
+        { id: 'keyboard', label: 'Keyboard & Input', icon: Keyboard },
+        { id: 'printers', label: 'Printers & Media', icon: Printer },
+        { id: 'sound', label: 'Sound', icon: Volume2 },
+      ],
+    },
+    {
+      title: 'System',
+      items: [
+        { id: 'region', label: 'Date & Time', icon: Clock3 },
+        { id: 'accessibility', label: 'Accessibility & Alerts', icon: Accessibility },
+        { id: 'runtime', label: 'Runtime & PWA', icon: Cpu },
+        { id: 'account', label: 'Avatar & Account', icon: Shield },
+      ],
+    },
   ];
+  const navItems = navGroups.flatMap((g) => g.items);
 
   const renderNav = () => (
-    <div className="space-y-1 p-3">
-      {navItems.map((item) => {
-        const Icon = item.icon;
-        const active = section === item.id;
-        return (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => {
-              setSection(item.id);
-              setMobileMenu(false);
-            }}
-            className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition-colors nos-touch-target ${
-              active
-                ? 'bg-[var(--nos-primary)]/20 text-[var(--nos-text)]'
-                : 'text-[var(--nos-muted)] hover:bg-white/8 hover:text-[var(--nos-text)]'
-            }`}
-          >
-            <Icon className="h-4 w-4 shrink-0" />
-            {item.label}
-          </button>
-        );
-      })}
+    <div className="space-y-3 p-3">
+      {navGroups.map((group) => (
+        <div key={group.title} className="space-y-0.5">
+          <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--nos-muted)]/75">
+            {group.title}
+          </div>
+          {group.items.map((item) => {
+            const Icon = item.icon;
+            const active = section === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setSection(item.id);
+                  setMobileMenu(false);
+                }}
+                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-1.5 text-left text-xs font-medium transition-colors nos-touch-target ${
+                  active
+                    ? 'bg-[var(--nos-primary)]/20 text-[var(--nos-text)]'
+                    : 'text-[var(--nos-muted)] hover:bg-white/8 hover:text-[var(--nos-text)]'
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      ))}
     </div>
   );
 
@@ -349,92 +436,301 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5 pb-10 space-y-6">
           {section === 'appearance' && (
             <>
-              <div>
-                <h2 className="text-base font-semibold">Theme</h2>
-                <p className="mt-0.5 text-xs text-[var(--nos-muted)]">Choose your system palette and ambient glow.</p>
-                <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
-                  {THEMES.map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => updateSettings({ theme: t.id })}
-                      className={`nos-card-spring flex items-start gap-3 rounded-2xl border p-3.5 text-left ${
-                        settings.theme === t.id
-                          ? 'border-[var(--nos-primary)] bg-[var(--nos-primary)]/15 shadow-[0_6px_20px_rgba(var(--nos-glow-rgb),0.16)]'
-                          : 'border-[var(--nos-border)] bg-white/[0.03] hover:border-[var(--nos-border-strong)] hover:bg-white/8'
-                      }`}
-                    >
-                      <span
-                        className="mt-0.5 h-5 w-5 shrink-0 rounded-full ring-2 ring-white/15"
-                        style={{ background: t.swatch }}
-                      />
-                      <div>
-                        <div className="text-xs font-semibold">{t.name}</div>
-                        <div className="mt-0.5 text-[11px] text-[var(--nos-muted)]">{t.desc}</div>
+              <div className="max-w-4xl space-y-4">
+                <div>
+                  <h2 className="nos-editorial-title text-lg font-semibold tracking-tight">Theme &amp; Atmosphere</h2>
+                  <p className="mt-0.5 text-xs text-[var(--nos-muted)]">
+                    Switch between warm editorial canvases, translucent glass palettes, and daylight paper.
+                  </p>
+                </div>
+                <div className="space-y-5">
+                  {THEME_GROUPS.map((group) => {
+                    const items = THEME_REGISTRY.filter((t) => t.group === group.id);
+                    if (!items.length) return null;
+                    return (
+                      <div key={group.id} className="space-y-2">
+                        <div className="flex flex-wrap items-baseline justify-between gap-2">
+                          <h3 className="text-xs font-semibold tracking-tight text-[var(--nos-text)]">
+                            {group.label}
+                          </h3>
+                          <span className="text-[10.5px] text-[var(--nos-muted)]">{group.subtitle}</span>
+                        </div>
+                        <div className="grid grid-cols-[repeat(auto-fill,minmax(225px,1fr))] gap-2.5">
+                          {items.map((t) => {
+                            const active = settings.theme === t.id;
+                            return (
+                              <button
+                                key={t.id}
+                                type="button"
+                                data-theme-card={t.id}
+                                aria-pressed={active}
+                                onClick={() => updateSettings({ theme: t.id })}
+                                className={`nos-card-spring group flex flex-col overflow-hidden rounded-2xl border p-2 text-left transition-colors ${
+                                  active
+                                    ? 'border-[var(--nos-primary)] bg-[var(--nos-primary)]/12 shadow-[0_8px_24px_rgba(var(--nos-glow-rgb),0.16)]'
+                                    : 'border-[var(--nos-border)] bg-white/[0.03] hover:border-[var(--nos-border-strong)] hover:bg-white/[0.07]'
+                                }`}
+                              >
+                                {/* Miniature desktop canvas preview */}
+                                <div
+                                  className="relative h-16 w-full overflow-hidden rounded-xl border"
+                                  style={{
+                                    borderColor: t.borderHex,
+                                    background: `radial-gradient(circle at 18% 18%, rgba(${t.glowRgb}, 0.28), transparent 58%), radial-gradient(circle at 86% 84%, ${t.accentHex}33, transparent 55%), ${t.bgHex}`,
+                                  }}
+                                >
+                                  <div
+                                    className="absolute inset-x-0 top-0 flex h-2.5 items-center justify-between px-1.5"
+                                    style={{ background: `${t.surfaceHex}b8`, borderBottom: `1px solid ${t.borderHex}` }}
+                                  >
+                                    <span className="h-1 w-4 rounded-full" style={{ background: t.textHex, opacity: 0.45 }} />
+                                    <span className="h-1 w-1.5 rounded-full" style={{ background: t.primaryHex }} />
+                                  </div>
+                                  <div
+                                    className="absolute left-2.5 right-4 top-4.5 bottom-2 overflow-hidden rounded-md border shadow-sm"
+                                    style={{
+                                      background: `${t.surfaceHex}e6`,
+                                      borderColor: t.borderHex,
+                                    }}
+                                  >
+                                    <div
+                                      className="flex items-center gap-1 border-b px-1.5 py-1"
+                                      style={{ borderColor: t.borderHex }}
+                                    >
+                                      <span className="h-1 w-1 rounded-full" style={{ background: t.primaryHex }} />
+                                      <span className="h-1 w-1 rounded-full" style={{ background: t.accentHex, opacity: 0.7 }} />
+                                      <span className="ml-0.5 h-1 w-8 rounded-full" style={{ background: t.textHex, opacity: 0.4 }} />
+                                    </div>
+                                    <div className="flex items-end justify-between px-1.5 pt-2">
+                                      <div className="space-y-1">
+                                        <span className="block h-1 w-10 rounded-full" style={{ background: t.textHex, opacity: 0.35 }} />
+                                        <span className="block h-1 w-6 rounded-full" style={{ background: t.textHex, opacity: 0.2 }} />
+                                      </div>
+                                      <span
+                                        className="h-2.5 w-6 rounded-[3px]"
+                                        style={{ background: t.primaryHex }}
+                                      />
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="mt-2 flex items-center justify-between gap-2 px-1">
+                                  <span className="truncate text-xs font-semibold text-[var(--nos-text)]">{t.name}</span>
+                                  <span className="flex shrink-0 items-center gap-1">
+                                    <span
+                                      className="h-2.5 w-2.5 rounded-full ring-1 ring-black/15"
+                                      style={{ background: t.primaryHex }}
+                                    />
+                                    <span
+                                      className="h-2.5 w-2.5 rounded-full ring-1 ring-black/15"
+                                      style={{ background: t.accentHex }}
+                                    />
+                                  </span>
+                                </div>
+                                <div className="mt-0.5 line-clamp-2 px-1 pb-0.5 text-[10.5px] leading-snug text-[var(--nos-muted)]">
+                                  {t.description}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
-                    </button>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 
-              <div>
-                <h3 className="text-sm font-semibold">Glass Translucency</h3>
-                <p className="mt-0.5 text-[11px] text-[var(--nos-muted)]">
-                  Balance surface frosting and backdrop contrast across windows and menus.
-                </p>
-                <div className="mt-2.5">
-                  <OsSegmented<GlassMode>
-                    value={settings.glassMode}
-                    reducedMotion={settings.reducedMotion}
-                    onChange={(mode) => updateSettings({ glassMode: mode, backdropBlurPx: undefined })}
-                    options={[
-                      { id: 'clear', label: 'Clear' },
-                      { id: 'balanced', label: 'Balanced' },
-                      { id: 'solid', label: 'Solid' },
-                    ]}
-                  />
-                </div>
-              </div>
-
+              {/* Material You Dynamic Seed Color Extraction */}
               <div className="space-y-3 rounded-2xl border border-[var(--nos-border)] bg-white/[0.03] p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h3 className="text-sm font-semibold">Backdrop Blur Intensity</h3>
+                    <h3 className="text-sm font-semibold">Dynamic Seed Color</h3>
                     <p className="mt-0.5 text-[11px] text-[var(--nos-muted)]">
-                      Fine-tune glass blur across open windows, menus, and popovers in real time.
+                      Extract harmonious accent colors from your wallpaper (Android Material You style) or pick a custom seed.
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono-tabular text-xs font-medium text-[var(--nos-text)]">
-                      {typeof settings.backdropBlurPx === 'number'
-                        ? `${settings.backdropBlurPx} px`
-                        : `${DEFAULT_BLUR_BY_GLASS[settings.glassMode]} px · Default`}
-                    </span>
-                    {typeof settings.backdropBlurPx === 'number' && (
-                      <button
-                        type="button"
-                        onClick={() => void updateSettings({ backdropBlurPx: undefined })}
-                        className="nos-btn px-2 py-1 text-[11px]"
-                        title="Reset blur to preset default"
-                      >
-                        <RotateCcw className="h-3 w-3" /> Reset
-                      </button>
-                    )}
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className="h-5 w-5 rounded-full border border-white/25 shadow-sm"
+                      style={{
+                        background:
+                          settings.seedMode === 'custom' && settings.seedColor
+                            ? settings.seedColor
+                            : extractedSeed.primary,
+                      }}
+                      title="Active seed primary"
+                    />
+                    <span
+                      className="h-5 w-5 rounded-full border border-white/25 shadow-sm"
+                      style={{
+                        background:
+                          settings.seedMode === 'custom' && settings.seedColor
+                            ? buildSeedPalette(settings.seedColor, isLightTheme(settings.theme)).accent
+                            : extractedSeed.accent,
+                      }}
+                      title="Harmonized accent"
+                    />
                   </div>
                 </div>
 
-                <OsSlider
-                  min={0}
-                  max={40}
-                  step={1}
-                  value={
-                    typeof settings.backdropBlurPx === 'number'
-                      ? settings.backdropBlurPx
-                      : DEFAULT_BLUR_BY_GLASS[settings.glassMode]
-                  }
-                  onChange={(val) => void updateSettings({ backdropBlurPx: val })}
-                  ariaLabel="Blur radius"
+                <OsSegmented<SeedMode>
+                  value={settings.seedMode || 'theme'}
+                  reducedMotion={settings.reducedMotion}
+                  onChange={(mode) => {
+                    if (mode === 'wallpaper') {
+                      void updateSettings({ seedMode: 'wallpaper', seedColor: extractedSeed.seedHex });
+                    } else if (mode === 'custom') {
+                      void updateSettings({
+                        seedMode: 'custom',
+                        seedColor: settings.seedColor || extractedSeed.seedHex,
+                      });
+                    } else {
+                      void updateSettings({ seedMode: 'theme' });
+                    }
+                  }}
+                  options={[
+                    { id: 'theme', label: 'Theme Default' },
+                    { id: 'wallpaper', label: 'From Wallpaper' },
+                    { id: 'custom', label: 'Custom Seed' },
+                  ]}
                 />
+
+                {(settings.seedMode === 'wallpaper' || settings.seedMode === 'custom') && (
+                  <div className="space-y-2.5 pt-1">
+                    {settings.seedMode === 'wallpaper' && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--nos-border)] bg-black/15 px-3 py-2 text-[11px]">
+                        <span className="text-[var(--nos-muted)]">
+                          Extracted from active wallpaper:
+                        </span>
+                        <span className="font-mono-tabular font-semibold">
+                          {extractedSeed.seedHex.toUpperCase()} · {extractedSeed.primary.toUpperCase()}
+                        </span>
+                      </div>
+                    )}
+
+                    {settings.seedMode === 'custom' && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="color"
+                          value={settings.seedColor || extractedSeed.seedHex}
+                          onChange={(e) => void updateSettings({ seedMode: 'custom', seedColor: e.target.value })}
+                          aria-label="Custom seed color"
+                          className="h-8 w-10 cursor-pointer rounded-lg border border-[var(--nos-border)] bg-transparent p-0.5"
+                        />
+                        <div className="flex flex-wrap gap-1.5">
+                          {CURATED_SEED_SWATCHES.map((sw) => {
+                            const active = (settings.seedColor || '').toLowerCase() === sw.hex.toLowerCase();
+                            return (
+                              <button
+                                key={sw.hex}
+                                type="button"
+                                onClick={() => void updateSettings({ seedMode: 'custom', seedColor: sw.hex })}
+                                className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[10.5px] font-medium transition-transform active:scale-95 ${
+                                  active
+                                    ? 'border-[var(--nos-primary)] bg-[var(--nos-primary)]/18 text-[var(--nos-text)]'
+                                    : 'border-[var(--nos-border)] bg-white/[0.03] text-[var(--nos-muted)] hover:text-[var(--nos-text)]'
+                                }`}
+                              >
+                                <span
+                                  className="h-2.5 w-2.5 rounded-full"
+                                  style={{ background: sw.hex }}
+                                />
+                                {sw.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Glass Transparency Presets & Continuous Slider */}
+              <div className="space-y-3 rounded-2xl border border-[var(--nos-border)] bg-white/[0.03] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold">Glass Transparency &amp; Blur</h3>
+                    <p className="mt-0.5 text-[11px] text-[var(--nos-muted)]">
+                      Clear (50%), Smooth (75%), Solid (95%), or dial exact opacity and blur with sliders.
+                    </p>
+                  </div>
+                  <span className="font-mono-tabular text-xs font-medium text-[var(--nos-text)]">
+                    {settings.glassOpacity ?? GLASS_OPACITY_BY_MODE[settings.glassMode]}% opaque
+                  </span>
+                </div>
+
+                <OsSegmented<GlassMode>
+                  value={settings.glassMode}
+                  reducedMotion={settings.reducedMotion}
+                  onChange={(mode) =>
+                    void updateSettings({
+                      glassMode: mode,
+                      glassOpacity: GLASS_OPACITY_BY_MODE[mode],
+                      backdropBlurPx: undefined,
+                    })
+                  }
+                  options={[
+                    { id: 'clear', label: 'Clear · 50%' },
+                    { id: 'balanced', label: 'Smooth · 75%' },
+                    { id: 'solid', label: 'Solid · 95%' },
+                  ]}
+                />
+
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-medium text-[var(--nos-muted)]">Surface Opacity</span>
+                    <span className="font-mono-tabular font-semibold">
+                      {settings.glassOpacity ?? GLASS_OPACITY_BY_MODE[settings.glassMode]}%
+                    </span>
+                  </div>
+                  <OsSlider
+                    min={35}
+                    max={100}
+                    step={1}
+                    value={settings.glassOpacity ?? GLASS_OPACITY_BY_MODE[settings.glassMode]}
+                    onChange={(val) => {
+                      const mode: GlassMode = val >= 88 ? 'solid' : val <= 60 ? 'clear' : 'balanced';
+                      void updateSettings({ glassOpacity: val, glassMode: mode });
+                    }}
+                    ariaLabel="Surface Opacity"
+                  />
+                </div>
+
+                <div className="space-y-1.5 border-t border-[var(--nos-border)] pt-3">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-medium text-[var(--nos-muted)]">Backdrop Blur Radius</span>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono-tabular font-semibold">
+                        {typeof settings.backdropBlurPx === 'number'
+                          ? `${settings.backdropBlurPx} px`
+                          : `${DEFAULT_BLUR_BY_GLASS[settings.glassMode]} px · Default`}
+                      </span>
+                      {typeof settings.backdropBlurPx === 'number' && (
+                        <button
+                          type="button"
+                          onClick={() => void updateSettings({ backdropBlurPx: undefined })}
+                          className="nos-btn px-2 py-0.5 text-[10px]"
+                          title="Reset blur to preset default"
+                        >
+                          <RotateCcw className="h-3 w-3" /> Reset
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <OsSlider
+                    min={0}
+                    max={40}
+                    step={1}
+                    value={
+                      typeof settings.backdropBlurPx === 'number'
+                        ? settings.backdropBlurPx
+                        : DEFAULT_BLUR_BY_GLASS[settings.glassMode]
+                    }
+                    onChange={(val) => void updateSettings({ backdropBlurPx: val })}
+                    ariaLabel="Blur radius"
+                  />
+                </div>
 
                 <div className="flex flex-wrap gap-1.5">
                   {BLUR_PRESETS.map((preset) => {
@@ -461,12 +757,12 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
                 </div>
 
                 <div className="relative h-24 w-full overflow-hidden rounded-xl border border-[var(--nos-border)]">
-                  <VectorWallpaper wallpaper="vector:orbital" theme={settings.theme} />
+                  <VectorWallpaper wallpaper={settings.wallpaper} theme={settings.theme} />
                   <div className="absolute inset-0 flex items-center justify-center p-3">
                     <div
                       className="flex w-full max-w-sm items-center justify-between gap-3 rounded-xl border border-[var(--nos-border-strong)] px-3.5 py-2.5 shadow-sm"
                       style={{
-                        background: 'rgba(15, 23, 42, var(--nos-window-alpha, 0.78))',
+                        background: `rgba(var(--nos-surface-strong-rgb), ${(settings.glassOpacity ?? GLASS_OPACITY_BY_MODE[settings.glassMode]) / 100})`,
                         backdropFilter: `blur(${
                           typeof settings.backdropBlurPx === 'number'
                             ? settings.backdropBlurPx
@@ -480,9 +776,9 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
                       }}
                     >
                       <div className="min-w-0">
-                        <div className="text-xs font-semibold text-white">Live Glass Preview</div>
-                        <div className="truncate text-[10px] text-slate-300">
-                          {settings.glassMode} surface ·{' '}
+                        <div className="text-xs font-semibold text-[var(--nos-text)]">Live Glass Preview</div>
+                        <div className="truncate text-[10px] text-[var(--nos-muted)]">
+                          {settings.glassOpacity ?? GLASS_OPACITY_BY_MODE[settings.glassMode]}% opacity ·{' '}
                           <span className="font-mono-tabular">
                             {typeof settings.backdropBlurPx === 'number'
                               ? settings.backdropBlurPx
@@ -492,7 +788,13 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
                           blur
                         </div>
                       </div>
-                      <span className="font-mono-tabular rounded-md border border-white/15 bg-white/10 px-2 py-0.5 text-[10px] text-white">
+                      <span
+                        className="font-mono-tabular rounded-md px-2 py-0.5 text-[10px] font-semibold"
+                        style={{
+                          background: 'var(--nos-primary)',
+                          color: 'var(--nos-primary-fg, #06101f)',
+                        }}
+                      >
                         Aa 12:40
                       </span>
                     </div>
@@ -500,12 +802,16 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
                 </div>
               </div>
 
-              <div>
-                <h3 className="text-sm font-semibold">Motion &amp; Physics Feel</h3>
-                <p className="mt-0.5 text-[11px] text-[var(--nos-muted)]">
-                  Tune spring stiffness and damping for dials, switches, and interactive cards.
-                </p>
-                <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
+              {/* Expanded Motion, Physics & Expression */}
+              <div className="space-y-3 rounded-2xl border border-[var(--nos-border)] bg-white/[0.03] p-4">
+                <div>
+                  <h3 className="text-sm font-semibold">Motion, Physics &amp; Expression</h3>
+                  <p className="mt-0.5 text-[11px] text-[var(--nos-muted)]">
+                    Choose spring feel, hover/press expression energy, and system-wide animation speed.
+                  </p>
+                </div>
+
+                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
                   {(Object.keys(SPRING_PRESETS) as SpringPresetId[]).map((pid) => {
                     const p = SPRING_PRESETS[pid];
                     const active = (settings.physicsPreset || 'expressive') === pid;
@@ -514,18 +820,51 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
                         key={pid}
                         type="button"
                         onClick={() => updateSettings({ physicsPreset: pid })}
-                        className={`rounded-2xl border p-3 text-left transition-[transform,border-color,background-color] duration-[var(--nos-spring-ms)] ease-[var(--nos-ease)] active:scale-[0.98] ${
+                        className={`nos-card-spring rounded-2xl border p-2.5 text-left ${
                           active
                             ? 'border-[var(--nos-primary)] bg-[var(--nos-primary)]/15'
                             : 'border-[var(--nos-border)] bg-white/[0.03] hover:bg-white/8'
                         }`}
                       >
                         <div className="text-xs font-semibold">{p.label}</div>
-                        <div className="mt-0.5 text-[11px] text-[var(--nos-muted)]">{p.description}</div>
+                        <div className="mt-0.5 text-[10.5px] leading-snug text-[var(--nos-muted)]">{p.description}</div>
                       </button>
                     );
                   })}
                 </div>
+
+                <div className="grid gap-3 border-t border-[var(--nos-border)] pt-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-semibold">Expression Level</div>
+                    <OsSegmented<MotionExpression>
+                      value={settings.motionExpression || 'expressive'}
+                      reducedMotion={settings.reducedMotion}
+                      onChange={(expr) => void updateSettings({ motionExpression: expr })}
+                      options={(Object.keys(MOTION_EXPRESSIONS) as MotionExpression[]).map((id) => ({
+                        id,
+                        label: MOTION_EXPRESSIONS[id].label,
+                      }))}
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-semibold">Motion Speed</span>
+                      <span className="font-mono-tabular text-[var(--nos-muted)]">
+                        {(settings.motionSpeed ?? 1).toFixed(2)}×
+                      </span>
+                    </div>
+                    <OsSlider
+                      min={0.6}
+                      max={1.6}
+                      step={0.05}
+                      value={settings.motionSpeed ?? 1}
+                      onChange={(val) => void updateSettings({ motionSpeed: val })}
+                      ariaLabel="Motion speed multiplier"
+                    />
+                  </div>
+                </div>
+
                 <SpringPhysicsPreview
                   preset={settings.physicsPreset || 'expressive'}
                   reducedMotion={settings.reducedMotion}
@@ -552,15 +891,70 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
           )}
 
           {section === 'wallpaper' && (
-            <div>
-              <h2 className="text-base font-semibold">Wallpaper</h2>
-              <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-semibold">Wallpaper</h2>
+                  <p className="mt-0.5 text-xs text-[var(--nos-muted)]">
+                    Pick a built-in backdrop or upload your own image to extract its seed color palette automatically.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={wallpaperUploadRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      const url = URL.createObjectURL(file);
+                      const img = new Image();
+                      img.onload = () => {
+                        const maxW = 960;
+                        let scale = Math.min(1, maxW / img.width);
+                        const canvas = document.createElement('canvas');
+                        const ctx = canvas.getContext('2d');
+                        if (ctx) {
+                          let dataUrl = '';
+                          for (let attempt = 0; attempt < 4; attempt += 1) {
+                            canvas.width = Math.max(160, Math.round(img.width * scale));
+                            canvas.height = Math.max(90, Math.round(img.height * scale));
+                            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                            dataUrl = canvas.toDataURL('image/jpeg', Math.max(0.45, 0.76 - attempt * 0.1));
+                            if (dataUrl.length <= 48_000) break;
+                            scale *= 0.75;
+                          }
+                          void updateSettings({ wallpaper: dataUrl, seedMode: 'wallpaper' });
+                          notify('Applied custom wallpaper and extracted seed color.', 'success', 'settings');
+                        }
+                        URL.revokeObjectURL(url);
+                      };
+                      img.onerror = () => {
+                        URL.revokeObjectURL(url);
+                        notify('Could not read image file.', 'error', 'settings');
+                      };
+                      img.src = url;
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => wallpaperUploadRef.current?.click()}
+                    className="nos-btn text-xs"
+                  >
+                    <Upload className="h-3.5 w-3.5" /> Upload Image
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 {WALLPAPERS.map((wp) => (
                   <button
                     key={wp.id}
                     type="button"
                     onClick={() => updateSettings({ wallpaper: wp.url })}
-                    className={`overflow-hidden rounded-2xl border transition-all ${
+                    className={`nos-card-spring overflow-hidden rounded-2xl border ${
                       settings.wallpaper === wp.url
                         ? 'border-[var(--nos-primary)] ring-2 ring-[var(--nos-primary)]/40'
                         : 'border-[var(--nos-border)] hover:border-white/30'
@@ -576,6 +970,37 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
                     <div className="px-3 py-2 text-left text-xs font-medium">{wp.label}</div>
                   </button>
                 ))}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--nos-border)] bg-white/[0.03] px-4 py-3 text-xs">
+                <div className="flex items-center gap-2.5">
+                  <span
+                    className="h-6 w-6 rounded-full border border-white/25"
+                    style={{ background: extractedSeed.primary }}
+                  />
+                  <span
+                    className="h-6 w-6 -ml-3 rounded-full border border-white/25"
+                    style={{ background: extractedSeed.accent }}
+                  />
+                  <div>
+                    <div className="font-semibold">Extracted Seed Palette</div>
+                    <div className="font-mono-tabular text-[10.5px] text-[var(--nos-muted)]">
+                      {extractedSeed.seedHex.toUpperCase()} → Primary {extractedSeed.primary.toUpperCase()} · Accent {extractedSeed.accent.toUpperCase()}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void updateSettings({
+                      seedMode: settings.seedMode === 'wallpaper' ? 'theme' : 'wallpaper',
+                      seedColor: extractedSeed.seedHex,
+                    })
+                  }
+                  className={`nos-btn text-[11px] ${settings.seedMode === 'wallpaper' ? 'nos-btn-primary' : ''}`}
+                >
+                  {settings.seedMode === 'wallpaper' ? 'Active on System' : 'Apply Wallpaper Colors'}
+                </button>
               </div>
             </div>
           )}
@@ -821,40 +1246,217 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
           )}
 
           {section === 'dock' && (
-            <div>
-              <h2 className="text-base font-semibold">Pinned Dock Apps</h2>
-              <p className="mt-0.5 text-xs text-[var(--nos-muted)]">Choose which native apps stay pinned in your bottom dock.</p>
-              <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                {APP_REGISTRY.map((app) => {
-                  const pinned = settings.pinnedApps.includes(app.id);
-                  return (
-                    <div
-                      key={app.id}
-                      className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left text-xs ${
-                        pinned ? 'border-[var(--nos-primary)] bg-[var(--nos-primary)]/12' : 'border-[var(--nos-border)] bg-white/[0.03]'
-                      }`}
-                    >
-                      <span className="flex min-w-0 items-center gap-2.5">
-                        <AppIconBadge appId={app.id} size="xs" />
-                        <span className="truncate">{app.name}</span>
-                      </span>
-                      <OsSwitch
-                        size="sm"
-                        checked={pinned}
-                        reducedMotion={settings.reducedMotion}
-                        ariaLabel={`Pin ${app.name} to Dock`}
-                        onChange={() => togglePin(app.id)}
-                      />
-                    </div>
-                  );
-                })}
+            <div className="space-y-6">
+              <div>
+                <h2 className="text-base font-semibold">Dock &amp; Animation Behavior</h2>
+                <p className="mt-0.5 text-xs text-[var(--nos-muted)]">Control Dock Trash, spring icon motion, and Desktop Widgets visibility.</p>
+                <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                  <div
+                    style={{ background: 'var(--nos-fill)', borderColor: 'var(--nos-border)' }}
+                    className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-xs"
+                  >
+                    <span>Show Trash on Dock</span>
+                    <OsSwitch
+                      size="sm"
+                      checked={settings.showDockTrash !== false}
+                      reducedMotion={settings.reducedMotion}
+                      ariaLabel="Show Trash on Dock"
+                      onChange={(v) => updateSettings({ showDockTrash: v })}
+                    />
+                  </div>
+                  <div
+                    style={{ background: 'var(--nos-fill)', borderColor: 'var(--nos-border)' }}
+                    className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-xs"
+                  >
+                    <span>Animate Dock &amp; Desktop Icons</span>
+                    <OsSwitch
+                      size="sm"
+                      checked={settings.animateIcons !== false}
+                      reducedMotion={settings.reducedMotion}
+                      ariaLabel="Animate icons"
+                      onChange={(v) => updateSettings({ animateIcons: v })}
+                    />
+                  </div>
+                  <div
+                    style={{ background: 'var(--nos-fill)', borderColor: 'var(--nos-border)' }}
+                    className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-xs sm:col-span-2"
+                  >
+                    <span>Show Widgets on Desktop</span>
+                    <OsSwitch
+                      size="sm"
+                      checked={settings.showWidgets !== false}
+                      reducedMotion={settings.reducedMotion}
+                      ariaLabel="Show desktop widgets"
+                      onChange={(v) => updateSettings({ showWidgets: v })}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <h2 className="text-base font-semibold">Desktop Widgets</h2>
+                <p className="mt-0.5 text-xs text-[var(--nos-muted)]">Pin Notes, Clock, Kernel Monitor, Weather, Tasks, and more.</p>
+                <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                  {(
+                    [
+                      ['notes', 'Quick Notes', 'Sticky notes saved locally'],
+                      ['clock', 'Clock & World', 'Live primary & UTC readout'],
+                      ['sysmon', 'Kernel Monitor', 'Scheduler, pages & IPC bus'],
+                      ['tasks', 'Quick Tasks', 'Daily checkable todo list'],
+                      ['weather', 'Weather', 'Live local forecast'],
+                      ['calendar', 'Today & BS Date', 'Gregorian + Bikram Sambat'],
+                      ['timer', 'Focus Timer', 'Start/pause Pomodoro'],
+                      ['battery', 'Battery & Power', 'Charge level indicator'],
+                      ['music', 'Now Playing', 'Active media status'],
+                    ] as const
+                  ).map(([kind, label, desc]) => {
+                    const currentWidgets = settings.widgets || [];
+                    const existing = currentWidgets.find((w) => w.kind === kind);
+                    const enabled = existing ? existing.enabled : ['notes', 'clock', 'sysmon'].includes(kind);
+                    const toggleWidget = () => {
+                      const defaults = [
+                        { id: 'w-notes', kind: 'notes' as const, enabled: true, x: 980, y: 24 },
+                        { id: 'w-clock', kind: 'clock' as const, enabled: true, x: 980, y: 236 },
+                        { id: 'w-sysmon', kind: 'sysmon' as const, enabled: true, x: 980, y: 374 },
+                        { id: 'w-tasks', kind: 'tasks' as const, enabled: false, x: 720, y: 24 },
+                        { id: 'w-weather', kind: 'weather' as const, enabled: false, x: 720, y: 240 },
+                        { id: 'w-calendar', kind: 'calendar' as const, enabled: false, x: 720, y: 374 },
+                        { id: 'w-timer', kind: 'timer' as const, enabled: false, x: 460, y: 24 },
+                        { id: 'w-battery', kind: 'battery' as const, enabled: false, x: 460, y: 170 },
+                        { id: 'w-music', kind: 'music' as const, enabled: false, x: 460, y: 295 },
+                      ];
+                      const map = new Map(currentWidgets.map((w) => [w.kind, w]));
+                      const merged = defaults.map((d) => {
+                        const item = map.get(d.kind) || d;
+                        return item.kind === kind ? { ...item, enabled: !enabled } : { ...d, ...item };
+                      });
+                      updateSettings({ widgets: merged, showWidgets: true });
+                    };
+                    return (
+                      <div
+                        key={kind}
+                        style={{
+                          background: enabled ? 'color-mix(in srgb, var(--nos-primary) 12%, var(--nos-fill))' : 'var(--nos-fill)',
+                          borderColor: enabled ? 'var(--nos-primary)' : 'var(--nos-border)',
+                        }}
+                        className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-medium">{label}</div>
+                          <div className="truncate text-[10.5px] text-[var(--nos-muted)]">{desc}</div>
+                        </div>
+                        <OsSwitch
+                          size="sm"
+                          checked={enabled}
+                          reducedMotion={settings.reducedMotion}
+                          ariaLabel={`Toggle ${label} widget`}
+                          onChange={toggleWidget}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <h2 className="text-base font-semibold">Pinned Dock Apps</h2>
+                <p className="mt-0.5 text-xs text-[var(--nos-muted)]">Choose which native apps stay pinned in your bottom dock.</p>
+                <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                  {APP_REGISTRY.map((app) => {
+                    const pinned = settings.pinnedApps.includes(app.id);
+                    return (
+                      <div
+                        key={app.id}
+                        style={{
+                          background: pinned ? 'color-mix(in srgb, var(--nos-primary) 12%, var(--nos-fill))' : 'var(--nos-fill)',
+                          borderColor: pinned ? 'var(--nos-primary)' : 'var(--nos-border)',
+                        }}
+                        className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left text-xs"
+                      >
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <AppIconBadge appId={app.id} size="xs" />
+                          <span className="truncate">{app.name}</span>
+                        </span>
+                        <OsSwitch
+                          size="sm"
+                          checked={pinned}
+                          reducedMotion={settings.reducedMotion}
+                          ariaLabel={`Pin ${app.name} to Dock`}
+                          onChange={() => togglePin(app.id)}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}
 
+          {section === 'display' && (
+            <DisplaySettingsSection
+              settings={settings}
+              updateSettings={updateSettings}
+              notify={notify}
+              openApp={openApp}
+            />
+          )}
+
+          {section === 'wireless' && (
+            <WirelessSettingsSection
+              settings={settings}
+              updateSettings={updateSettings}
+              notify={notify}
+              openApp={openApp}
+            />
+          )}
+
+          {section === 'mouse' && (
+            <MouseSettingsSection
+              settings={settings}
+              updateSettings={updateSettings}
+              notify={notify}
+              openApp={openApp}
+            />
+          )}
+
+          {section === 'keyboard' && (
+            <KeyboardSettingsSection
+              settings={settings}
+              updateSettings={updateSettings}
+              notify={notify}
+              openApp={openApp}
+            />
+          )}
+
+          {section === 'printers' && (
+            <PrinterSettingsSection
+              settings={settings}
+              updateSettings={updateSettings}
+              notify={notify}
+              openApp={openApp}
+            />
+          )}
+
+          {section === 'accessibility' && (
+            <AccessibilitySettingsSection
+              settings={settings}
+              updateSettings={updateSettings}
+              notify={notify}
+              openApp={openApp}
+            />
+          )}
+
           {section === 'runtime' && (
             <div className="space-y-4 text-xs">
-              <h2 className="text-base font-semibold">Runtime & Platform Capabilities</h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-semibold">Runtime &amp; PWA</h2>
+                  <p className="mt-0.5 text-xs text-[var(--nos-muted)]">
+                    Install nOS as a standalone app and inspect native browser &amp; storage capabilities.
+                  </p>
+                </div>
+                <PWAInstallButton label="Install nOS" />
+              </div>
               <div className="grid gap-2.5 sm:grid-cols-2">
                 {[
                   ['nOS Version', sysInfo?.version || NOS_VERSION],
@@ -875,6 +1477,8 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
                   </div>
                 ))}
               </div>
+
+              <NativeCapabilitiesGrid />
 
               {vfsUsage && (
                 <div className="rounded-2xl border border-[var(--nos-border)] bg-white/[0.03] p-4">

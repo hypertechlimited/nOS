@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, Upload, WifiOff } from 'lucide-react';
 import { APP_MAP, findAppForFile } from '../lib/apps';
+import { buildSeedPalette, extractSeedFromWallpaper } from '../lib/colorExtract';
+import { setNativeAppBadge } from '../lib/nativeDevices';
 import { appendOsNotification, markAppNotificationsRead, getUnreadCountByApp } from '../lib/notifications';
+import { getExpressionCssVars } from '../lib/physics';
 import { loadRecentFiles, recordRecentFile } from '../lib/recents';
 import { playOsSound, type SoundKind } from '../lib/sound';
 import { NOS_VERSION } from '../lib/staticMode';
@@ -12,6 +15,7 @@ import {
   parentVfsPath,
   validateEntryName,
   vfsList,
+  vfsListTrash,
   vfsMkdir,
   vfsMoveToTrash,
   vfsRename,
@@ -19,8 +23,8 @@ import {
   vfsWriteText,
 } from '../lib/vfs';
 import { runViewTransition } from '../lib/viewTransition';
+import { THEME_META_COLORS, isLightTheme } from '../lib/themes';
 import {
-  SNAP_ZONE_LABELS,
   clampBackdropBlur,
   computeDesktopIconRows,
   computeSnapBounds,
@@ -30,6 +34,7 @@ import { useWindowManager } from '../hooks/useWindowManager';
 import { agentBroker } from '../services/agentBroker';
 import { clipboardService } from '../services/clipboardService';
 import { nativeKernel } from '../services/kernel';
+import { pwaStore } from '../services/pwaStore';
 import { realtimeClient } from '../services/realtimeClient';
 import { remoteBridge, type RemoteBridgeState } from '../services/remoteBridge';
 import { timerService } from '../services/timerService';
@@ -40,11 +45,13 @@ import type {
   OsNotificationItem,
   PublicUser,
   RecentFileEntry,
+  SnapPreviewZone,
   SystemInfo,
   ToastItem,
   UserSettings,
   VfsEntry,
   WindowThumbnail,
+  WrappedPwaPackage,
 } from '../types/os';
 import { OsConfirmDialog, OsPromptDialog, type OsConfirmConfig, type OsPromptConfig } from './OsDialog';
 import { VectorWallpaper } from './VectorWallpaper';
@@ -55,10 +62,14 @@ import { ClipboardModal } from './shell/ClipboardModal';
 import { CommandPalette } from './shell/CommandPalette';
 import { DesktopGrid } from './shell/DesktopGrid';
 import { Dock } from './shell/Dock';
+import { OfflineIndicator } from './shell/OfflineIndicator';
 import { ShortcutsModal } from './shell/ShortcutsModal';
+import { SnapPreviewGhost } from './shell/SnapPreviewGhost';
 import { TopBar } from './shell/TopBar';
 import { type MacMenuId } from './shell/MacMenuBar';
 import { WindowSwitcher } from './shell/WindowSwitcher';
+import { DesktopWidgetsLayer } from './widgets/DesktopWidgets';
+import { WidgetGalleryModal } from './widgets/WidgetGalleryModal';
 
 interface DesktopShellProps {
   user: PublicUser;
@@ -131,6 +142,14 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   const [promptConfig, setPromptConfig] = useState<OsPromptConfig | null>(null);
   const [confirmConfig, setConfirmConfig] = useState<OsConfirmConfig | null>(null);
   const [remoteState, setRemoteState] = useState<RemoteBridgeState>(() => remoteBridge.getState());
+  const [hoverSnapZone, setHoverSnapZone] = useState<SnapPreviewZone>(null);
+  const [widgetsOpen, setWidgetsOpen] = useState(false);
+  const [trashCount, setTrashCount] = useState(0);
+  const [wrappedApps, setWrappedApps] = useState<WrappedPwaPackage[]>(() => pwaStore.list());
+  const [minimizingIds, setMinimizingIds] = useState<Record<string, boolean>>({});
+  const [restoringIds, setRestoringIds] = useState<Record<string, boolean>>({});
+  const [bounceAppId, setBounceAppId] = useState<AppId | null>(null);
+  const prevMinimizedRef = useRef<Record<string, boolean>>({});
 
   const switcherOpenRef = useRef(switcherState.open);
   const toastTimersRef = useRef<number[]>([]);
@@ -155,12 +174,15 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   const announce = useCallback((text: string) => setAnnouncement(text), []);
 
   const notify = useCallback((message: string, tone: ToastItem['tone'] = 'info', appId: AppId = 'settings') => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    setToasts((prev) => [...prev.slice(-3), { id, message, tone }]);
-    const timer = window.setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3600);
-    toastTimersRef.current.push(timer);
+    const dnd = Boolean(settingsLatestRef.current.doNotDisturb);
+    if (!dnd || tone === 'error') {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      setToasts((prev) => [...prev.slice(-3), { id, message, tone }]);
+      const timer = window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 3600);
+      toastTimersRef.current.push(timer);
+    }
 
     const activeWin = windowsLatestRef.current.find((w) => w.id === focusedLatestRef.current && !w.minimized);
     const appIsFocused = activeWin?.appId === appId;
@@ -174,7 +196,13 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
     );
   }, []);
 
-  const playSound = useCallback((kind: SoundKind) => playOsSound(kind, settings), [settings]);
+  const playSound = useCallback(
+    (kind: SoundKind) => {
+      if (settings.doNotDisturb && kind === 'notify') return;
+      playOsSound(kind, settings);
+    },
+    [settings]
+  );
 
   const recordRecent = useCallback(
     (path: string, appId: AppId) => {
@@ -227,10 +255,78 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   const openApp = useCallback(
     (appId: AppId, args?: Parameters<typeof wm.openApp>[1], opts?: Parameters<typeof wm.openApp>[2]) => {
       closeOverlays();
+      setBounceAppId(appId);
+      window.setTimeout(() => setBounceAppId((cur) => (cur === appId ? null : cur)), 680);
       wm.openApp(appId, args, opts);
     },
     [closeOverlays, wm]
   );
+
+  const handleAnimatedMinimize = useCallback(
+    (id: string) => {
+      if (wm.layoutMode === 'mobile' || settings.reducedMotion) {
+        wm.minimizeWindow(id);
+        return;
+      }
+      setMinimizingIds((prev) => ({ ...prev, [id]: true }));
+      window.setTimeout(() => {
+        wm.minimizeWindow(id);
+        setMinimizingIds((prev) => {
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+      }, 240);
+    },
+    [settings.reducedMotion, wm]
+  );
+
+  // Sync open windows into the nOS Kernel PCB table & trigger genie restore animations
+  useEffect(() => {
+    nativeKernel.syncWindowProcesses(
+      wm.windows.map((w) => ({ id: w.id, appId: w.appId, title: w.title, minimized: w.minimized }))
+    );
+    const prevMap = prevMinimizedRef.current;
+    const newlyRestored: string[] = [];
+    for (const w of wm.windows) {
+      if (prevMap[w.id] && !w.minimized) newlyRestored.push(w.id);
+    }
+    const nextMap: Record<string, boolean> = {};
+    for (const w of wm.windows) nextMap[w.id] = w.minimized;
+    prevMinimizedRef.current = nextMap;
+
+    if (newlyRestored.length > 0 && !settings.reducedMotion) {
+      setRestoringIds((prev) => {
+        const copy = { ...prev };
+        for (const id of newlyRestored) copy[id] = true;
+        return copy;
+      });
+      window.setTimeout(() => {
+        setRestoringIds((prev) => {
+          const copy = { ...prev };
+          for (const id of newlyRestored) delete copy[id];
+          return copy;
+        });
+      }, 320);
+    }
+  }, [wm.windows, settings.reducedMotion]);
+
+  // Track live Trash count and installed wrapped PWAs
+  useEffect(() => {
+    const syncTrash = () => {
+      vfsListTrash()
+        .then((items) => setTrashCount(items.length))
+        .catch(() => {});
+    };
+    syncTrash();
+    const onVfsChanged = () => syncTrash();
+    window.addEventListener('nos:vfs-changed', onVfsChanged);
+    const unsubPwa = pwaStore.subscribe(() => setWrappedApps(pwaStore.list()));
+    return () => {
+      window.removeEventListener('nos:vfs-changed', onVfsChanged);
+      unsubPwa();
+    };
+  }, []);
 
   const applyThemeSettings = useCallback(
     async (patch: Partial<UserSettings>) => {
@@ -252,10 +348,15 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   }, [user.id, user.username, user.role, notify]);
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', settings.theme);
-    document.documentElement.setAttribute('data-glass', settings.glassMode);
-    document.documentElement.setAttribute('data-physics', settings.physicsPreset || 'expressive');
-    document.documentElement.classList.toggle('nos-reduced-motion', Boolean(settings.reducedMotion));
+    const light = isLightTheme(settings.theme);
+    const root = document.documentElement;
+    root.setAttribute('data-theme', settings.theme);
+    root.setAttribute('data-scheme', light ? 'light' : 'dark');
+    root.classList.toggle('dark', !light);
+    root.style.colorScheme = light ? 'light' : 'dark';
+    root.setAttribute('data-glass', settings.glassMode);
+    root.setAttribute('data-physics', settings.physicsPreset || 'expressive');
+    root.classList.toggle('nos-reduced-motion', Boolean(settings.reducedMotion));
 
     const clampedBlur = clampBackdropBlur(settings.backdropBlurPx);
     if (clampedBlur !== undefined) {
@@ -264,18 +365,134 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
       document.documentElement.style.removeProperty('--nos-blur');
     }
 
-    const THEME_COLORS: Record<string, string> = {
-      liquid: '#070b14',
-      midnight: '#05070e',
-      ocean: '#041016',
-      sunset: '#140a10',
-      paper: '#e9eef5',
-    };
+    // Continuous Glass Transparency / Opacity slider override (Clear 50% / Smooth 75% / Solid 95%)
+    const rootStyle = document.documentElement.style;
+    if (typeof settings.glassOpacity === 'number' && Number.isFinite(settings.glassOpacity)) {
+      const alpha = Math.max(0.35, Math.min(1, settings.glassOpacity / 100));
+      const strongAlpha = Math.min(0.99, alpha + (1 - alpha) * 0.34);
+      rootStyle.setProperty('--nos-window-alpha', alpha.toFixed(2));
+      rootStyle.setProperty('--nos-window-strong-alpha', strongAlpha.toFixed(2));
+      rootStyle.setProperty('--nos-glass-alpha', alpha.toFixed(2));
+      rootStyle.setProperty('--nos-glass-strong-alpha', strongAlpha.toFixed(2));
+    } else {
+      rootStyle.removeProperty('--nos-window-alpha');
+      rootStyle.removeProperty('--nos-window-strong-alpha');
+      rootStyle.removeProperty('--nos-glass-alpha');
+      rootStyle.removeProperty('--nos-glass-strong-alpha');
+    }
+
+    // Motion Expression & Speed multiplier CSS vars
+    const exprVars = getExpressionCssVars(
+      settings.physicsPreset || 'expressive',
+      settings.motionExpression || 'expressive',
+      settings.motionSpeed ?? 1
+    );
+    for (const [k, v] of Object.entries(exprVars)) {
+      rootStyle.setProperty(k, v);
+    }
+
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
-      meta.setAttribute('content', THEME_COLORS[settings.theme] || '#070b14');
+      meta.setAttribute('content', THEME_META_COLORS[settings.theme] || '#070b14');
     }
-  }, [settings.theme, settings.glassMode, settings.physicsPreset, settings.reducedMotion, settings.backdropBlurPx]);
+
+    // Display brightness dimming (max ~52% dark dim at brightness 40%)
+    const brightness = Math.min(100, Math.max(40, settings.brightness ?? 100));
+    const dimAlpha = ((100 - brightness) / 60) * 0.52;
+    document.documentElement.style.setProperty('--nos-dim-alpha', dimAlpha.toFixed(3));
+
+    // Night Light warm amber overlay
+    const nightOn = Boolean(settings.nightLight);
+    const nightStrength = Math.min(100, Math.max(0, settings.nightLightStrength ?? 45));
+    const nightAlpha = nightOn ? (nightStrength / 100) * 0.28 : 0;
+    document.documentElement.style.setProperty('--nos-night-alpha', nightAlpha.toFixed(3));
+
+    // UI Scale & Accessibility
+    const scale = Math.min(1.25, Math.max(0.9, (settings.uiScale ?? 100) / 100));
+    document.documentElement.style.setProperty('--nos-ui-scale', scale.toFixed(2));
+    document.documentElement.classList.toggle('nos-ui-scaled', Math.abs(scale - 1) > 0.005);
+    document.documentElement.classList.toggle('nos-high-contrast', Boolean(settings.accessibility?.highContrast));
+    document.documentElement.classList.toggle('nos-large-text', Boolean(settings.accessibility?.largeText));
+    document.documentElement.classList.toggle('nos-bold-text', Boolean(settings.accessibility?.boldText));
+
+    // Pointer & Keyboard Focus preferences
+    document.documentElement.setAttribute('data-pointer', settings.mouse?.pointerSize || 'normal');
+    document.documentElement.setAttribute(
+      'data-focus-ring',
+      settings.keyboard?.focusOutline === false ? 'off' : 'on'
+    );
+
+    // Printer output classes & dynamic @page rule
+    document.body.classList.toggle('nos-print-grayscale', settings.printer?.colorMode === 'grayscale');
+    document.body.classList.toggle('nos-print-bg', Boolean(settings.printer?.includeBackground));
+    const pageStyleId = 'nos-dynamic-page-rule';
+    let pageStyle = document.getElementById(pageStyleId) as HTMLStyleElement | null;
+    if (!pageStyle) {
+      pageStyle = document.createElement('style');
+      pageStyle.id = pageStyleId;
+      document.head.appendChild(pageStyle);
+    }
+    const paper = settings.printer?.paperSize || 'A4';
+    const orient = settings.printer?.orientation || 'portrait';
+    pageStyle.textContent = `@media print { @page { size: ${paper} ${orient}; margin: 12mm; } }`;
+  }, [
+    settings.theme,
+    settings.glassMode,
+    settings.glassOpacity,
+    settings.physicsPreset,
+    settings.motionExpression,
+    settings.motionSpeed,
+    settings.reducedMotion,
+    settings.backdropBlurPx,
+    settings.brightness,
+    settings.nightLight,
+    settings.nightLightStrength,
+    settings.uiScale,
+    settings.accessibility,
+    settings.mouse?.pointerSize,
+    settings.keyboard?.focusOutline,
+    settings.printer,
+  ]);
+
+  // Dynamic Seed Color Extraction from Wallpaper or Custom Seed (Android Material You style)
+  useEffect(() => {
+    const rootStyle = document.documentElement.style;
+    const mode = settings.seedMode || 'theme';
+    const isLight = isLightTheme(settings.theme);
+    let cancelled = false;
+
+    const clearSeed = () => {
+      rootStyle.removeProperty('--nos-primary');
+      rootStyle.removeProperty('--nos-accent');
+      rootStyle.removeProperty('--nos-glow-rgb');
+      rootStyle.removeProperty('--nos-primary-fg');
+    };
+
+    const applySeed = (p: { primary: string; accent: string; glowRgb: string; primaryFg: string }) => {
+      rootStyle.setProperty('--nos-primary', p.primary);
+      rootStyle.setProperty('--nos-accent', p.accent);
+      rootStyle.setProperty('--nos-glow-rgb', p.glowRgb);
+      rootStyle.setProperty('--nos-primary-fg', p.primaryFg);
+    };
+
+    if (mode === 'theme') {
+      clearSeed();
+      return;
+    }
+
+    if (mode === 'custom' && settings.seedColor) {
+      applySeed(buildSeedPalette(settings.seedColor, isLight));
+      return;
+    }
+
+    void extractSeedFromWallpaper(settings.wallpaper, settings.theme).then((palette) => {
+      if (!cancelled) applySeed(palette);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [settings.seedMode, settings.seedColor, settings.wallpaper, settings.theme]);
 
   // Connect authenticated WebSocket hub & remote mirroring bridge
   useEffect(() => {
@@ -289,11 +506,15 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
       if (type === 'rtc:offer') {
         const caller = String(frame.fromDisplayName || 'Someone');
         const kind = frame.callKind === 'video' ? 'video' : 'audio';
-        playOsSound('notify', settingsLatestRef.current);
+        if (!settingsLatestRef.current.doNotDisturb) {
+          playOsSound('notify', settingsLatestRef.current);
+        }
         notify(`Incoming ${kind} call from ${caller}`, 'info', 'messenger');
       } else if (type === 'remote:incoming-request') {
         const guest = String(frame.guestDisplayName || 'Guest');
-        playOsSound('notify', settingsLatestRef.current);
+        if (!settingsLatestRef.current.doNotDisturb) {
+          playOsSound('notify', settingsLatestRef.current);
+        }
         notify(`${guest} requested remote access to your workspace`, 'warning', 'remote');
       }
     });
@@ -346,7 +567,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   // Listen for timer/alarm triggers from timerd service
   useEffect(() => {
     return timerService.onTrigger((ev) => {
-      playOsSound('notify', settings);
+      if (!settings.doNotDisturb) playOsSound('notify', settings);
       notify(
         ev.kind === 'countdown' ? `Timer complete: ${ev.label}` : `Alarm: ${ev.label}`,
         'success',
@@ -428,6 +649,67 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
       window.removeEventListener('appinstalled', onInstalled);
     };
   }, [notify]);
+
+  // PWA Launch Handlers: shortcuts (?open=), protocol (?uri=), share target (?title=&text=&url=), and file launchQueue
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const openParam = params.get('open');
+    const uriParam = params.get('uri');
+    const shareTitle = params.get('title');
+    const shareText = params.get('text');
+    const shareUrl = params.get('url');
+    let consumed = false;
+
+    if (openParam && openParam in APP_MAP) {
+      openApp(openParam as AppId);
+      consumed = true;
+    }
+
+    if (uriParam) {
+      notify(`Handled protocol link: ${uriParam}`, 'info', 'settings');
+      consumed = true;
+    }
+
+    if (shareTitle || shareText || shareUrl) {
+      const payload = [shareTitle, shareText, shareUrl].filter(Boolean).join('\n');
+      clipboardService.recordText(payload, 'Shared to nOS');
+      notify('Received shared content in clipboard history.', 'success', 'textpad');
+      openApp('textpad');
+      consumed = true;
+    }
+
+    if (consumed) {
+      window.history.replaceState({}, document.title, window.location.pathname + window.location.hash);
+    }
+
+    const winWithQueue = window as unknown as {
+      launchQueue?: {
+        setConsumer: (cb: (params: { files?: Array<{ getFile: () => Promise<File> }> }) => void) => void;
+      };
+    };
+    if (winWithQueue.launchQueue?.setConsumer) {
+      winWithQueue.launchQueue.setConsumer((launchParams) => {
+        const handles = launchParams.files || [];
+        if (handles.length === 0) return;
+        void (async () => {
+          for (const handle of handles) {
+            try {
+              const file = await handle.getFile();
+              const buf = await file.arrayBuffer();
+              const dest = joinVfsPath('home:/Documents', file.name);
+              await vfsWriteBuffer(dest, buf);
+              const appId = findAppForFile(file.name);
+              recordRecent(dest, appId);
+              openApp(appId, { path: dest });
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Could not open launched file.', 'error', 'files');
+            }
+          }
+        })();
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const triggerInstall = async () => {
     if (installPrompt) {
@@ -717,15 +999,22 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
     if (typeof window === 'undefined') return false;
     return (
       window.matchMedia?.('(display-mode: standalone)').matches ||
+      window.matchMedia?.('(display-mode: window-controls-overlay)').matches ||
       Boolean((navigator as { standalone?: boolean }).standalone)
     );
   }, []);
+  const activeSnapPreviewZone: SnapPreviewZone = wm.snapPreviewZone || hoverSnapZone;
+  const activeSnapPreviewSource: 'drag' | 'hover' = wm.snapPreviewZone ? 'drag' : 'hover';
   const snapOverlayBounds = useMemo(() => {
-    if (!wm.snapPreviewZone || isMobile) return null;
-    return computeSnapBounds(wm.snapPreviewZone, wm.workspaceSize.width, wm.workspaceSize.height);
-  }, [isMobile, wm.snapPreviewZone, wm.workspaceSize.height, wm.workspaceSize.width]);
+    if (!activeSnapPreviewZone || isMobile) return null;
+    return computeSnapBounds(activeSnapPreviewZone, wm.workspaceSize.width, wm.workspaceSize.height);
+  }, [activeSnapPreviewZone, isMobile, wm.workspaceSize.height, wm.workspaceSize.width]);
   const unreadByApp = useMemo(() => getUnreadCountByApp(notifications), [notifications]);
   const totalUnread = useMemo(() => notifications.filter((n) => !n.read).length, [notifications]);
+
+  useEffect(() => {
+    setNativeAppBadge(totalUnread);
+  }, [totalUnread]);
   const desktopRows = useMemo(
     () => computeDesktopIconRows(wm.workspaceSize.height, 92, 24),
     [wm.workspaceSize.height]
@@ -836,6 +1125,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
         onTileWindows={wm.tileVisibleWindows}
         onResetAllBounds={wm.resetAllBounds}
         onSnapWindow={wm.snapWindow}
+        onPreviewSnapZone={setHoverSnapZone}
         onMinimizeWindow={wm.minimizeWindow}
         onToggleMaximize={wm.toggleMaximize}
         onCloseWindow={wm.closeWindow}
@@ -895,18 +1185,32 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
           onDeleteEntry={deleteDesktopEntry}
           onNewFolder={openDesktopFolderModal}
           onNewFile={openDesktopFileModal}
+          wrappedApps={wrappedApps}
           onRefreshDesktop={() => void refreshDesktop()}
           onTileWindows={wm.tileVisibleWindows}
+          onOpenWidgets={() => setWidgetsOpen(true)}
         />
 
+        {!isMobile && (
+          <DesktopWidgetsLayer
+            settings={settings}
+            updateSettings={applyThemeSettings}
+            openApp={(id, args) => openApp(id, args)}
+            onOpenGallery={() => setWidgetsOpen(true)}
+          />
+        )}
+
         {wm.windows.map((win) => {
-          if (win.minimized) return null;
+          if (win.minimized && !minimizingIds[win.id]) return null;
           return (
             <WindowFrame
               key={win.id}
               win={win}
               isFocused={wm.focusedId === win.id}
               isMobile={isMobile}
+              isInteracting={wm.interactingWindowId === win.id}
+              isMinimizing={Boolean(minimizingIds[win.id])}
+              isRestoring={Boolean(restoringIds[win.id])}
               layoutMode={wm.layoutMode}
               user={user}
               settings={settings}
@@ -918,7 +1222,8 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
               onStartResize={wm.handleStartResize}
               onOpenApp={openApp}
               onSnap={wm.snapWindow}
-              onMinimize={wm.minimizeWindow}
+              onPreviewSnapZone={setHoverSnapZone}
+              onMinimize={handleAnimatedMinimize}
               onToggleMaximize={wm.toggleMaximize}
               onClose={wm.closeWindow}
               onResetBounds={wm.resetWindowBounds}
@@ -933,21 +1238,15 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
             />
           );
         })}
-        {snapOverlayBounds && wm.snapPreviewZone && (
-          <div
-            aria-hidden="true"
-            style={{
-              left: snapOverlayBounds.x,
-              top: snapOverlayBounds.y,
-              width: snapOverlayBounds.width,
-              height: snapOverlayBounds.height,
-            }}
-            className="pointer-events-none fixed sm:absolute z-[45] flex items-center justify-center rounded-2xl border-2 border-[var(--nos-primary)]/75 bg-[var(--nos-primary)]/16 backdrop-blur-md transition-[left,top,width,height] duration-120 ease-out shadow-xl"
-          >
-            <span className="rounded-xl border border-[var(--nos-primary)]/40 bg-black/45 px-3 py-1.5 text-xs font-semibold tracking-tight text-white shadow-sm">
-              {SNAP_ZONE_LABELS[wm.snapPreviewZone]}
-            </span>
-          </div>
+        {!isMobile && (
+          <SnapPreviewGhost
+            zone={activeSnapPreviewZone}
+            bounds={snapOverlayBounds}
+            workspaceWidth={wm.workspaceSize.width}
+            workspaceHeight={wm.workspaceSize.height}
+            reducedMotion={settings.reducedMotion}
+            source={activeSnapPreviewSource}
+          />
         )}
         {remoteState.role === 'host' &&
           remoteState.status === 'active' &&
@@ -1009,10 +1308,28 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
         isMobile={isMobile}
         settings={settings}
         dockMenu={dockMenu}
+        trashCount={trashCount}
+        bounceAppId={bounceAppId}
         onToggleLauncher={() => {
           const next = !launcherOpen;
           closeOverlays();
           setLauncherOpen(next);
+        }}
+        onOpenWidgets={() => {
+          closeOverlays();
+          setWidgetsOpen(true);
+        }}
+        onOpenTrash={() => openApp('files', { path: 'home:/.Trash' })}
+        onDropToTrash={async (path) => {
+          try {
+            await vfsMoveToTrash(path);
+            const items = await vfsListTrash();
+            setTrashCount(items.length);
+            void refreshDesktop();
+            notify('Moved item to Trash.', 'info', 'files');
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'Unable to move to Trash.', 'error', 'files');
+          }
         }}
         onOpenApp={openApp}
         onSetDockMenu={(menu) => {
@@ -1208,8 +1525,17 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
         })}
       </div>
 
+      <WidgetGalleryModal
+        open={widgetsOpen}
+        settings={settings}
+        updateSettings={applyThemeSettings}
+        onClose={() => setWidgetsOpen(false)}
+      />
+      <OfflineIndicator />
       <OsPromptDialog config={promptConfig} onClose={() => setPromptConfig(null)} />
       <OsConfirmDialog config={confirmConfig} onClose={() => setConfirmConfig(null)} />
+      <div className="nos-brightness-overlay nos-no-print" aria-hidden="true" />
+      <div className="nos-night-light-overlay nos-no-print" aria-hidden="true" />
     </div>
   );
 };

@@ -1,4 +1,63 @@
-export type SpringPresetId = 'snappy' | 'expressive' | 'gentle' | 'elastic';
+export type SpringPresetId =
+  | 'snappy'
+  | 'expressive'
+  | 'gentle'
+  | 'elastic'
+  | 'fluid'
+  | 'tactile'
+  | 'velvet'
+  | 'springy';
+
+export type MotionExpression = 'subtle' | 'balanced' | 'expressive' | 'playful';
+
+export interface ExpressionConfig {
+  id: MotionExpression;
+  label: string;
+  description: string;
+  hoverScale: number;
+  pressScale: number;
+  hoverLiftPx: number;
+  speedScale: number;
+}
+
+export const MOTION_EXPRESSIONS: Record<MotionExpression, ExpressionConfig> = {
+  subtle: {
+    id: 'subtle',
+    label: 'Subtle',
+    description: 'Minimal lift and restrained feedback',
+    hoverScale: 1.005,
+    pressScale: 0.99,
+    hoverLiftPx: 0.5,
+    speedScale: 0.85,
+  },
+  balanced: {
+    id: 'balanced',
+    label: 'Balanced',
+    description: 'Natural tactile glide across surfaces',
+    hoverScale: 1.015,
+    pressScale: 0.975,
+    hoverLiftPx: 1.5,
+    speedScale: 1,
+  },
+  expressive: {
+    id: 'expressive',
+    label: 'Expressive',
+    description: 'Rich spring hover, press depth, and pop',
+    hoverScale: 1.028,
+    pressScale: 0.955,
+    hoverLiftPx: 2.5,
+    speedScale: 1.12,
+  },
+  playful: {
+    id: 'playful',
+    label: 'Playful',
+    description: 'Energetic bounce and vivid lift response',
+    hoverScale: 1.04,
+    pressScale: 0.94,
+    hoverLiftPx: 3.5,
+    speedScale: 1.25,
+  },
+};
 
 export interface SpringConfig {
   id: SpringPresetId;
@@ -30,7 +89,7 @@ export const SPRING_PRESETS: Record<SpringPresetId, SpringConfig> = {
     damping: 22,
     mass: 1,
     cssCurve: 'cubic-bezier(0.34, 1.56, 0.64, 1)',
-    durationMs: 200,
+    durationMs: 220,
   },
   gentle: {
     id: 'gentle',
@@ -40,7 +99,7 @@ export const SPRING_PRESETS: Record<SpringPresetId, SpringConfig> = {
     damping: 28,
     mass: 1.1,
     cssCurve: 'cubic-bezier(0.22, 1, 0.36, 1)',
-    durationMs: 200,
+    durationMs: 240,
   },
   elastic: {
     id: 'elastic',
@@ -50,7 +109,47 @@ export const SPRING_PRESETS: Record<SpringPresetId, SpringConfig> = {
     damping: 16,
     mass: 0.9,
     cssCurve: 'cubic-bezier(0.34, 1.65, 0.64, 1)',
-    durationMs: 200,
+    durationMs: 260,
+  },
+  fluid: {
+    id: 'fluid',
+    label: 'Liquid Fluid',
+    description: 'Silky momentum glide inspired by glass ripples',
+    stiffness: 260,
+    damping: 24,
+    mass: 1.05,
+    cssCurve: 'cubic-bezier(0.2, 0.9, 0.25, 1)',
+    durationMs: 260,
+  },
+  tactile: {
+    id: 'tactile',
+    label: 'Tactile Click',
+    description: 'Firm mechanical detent with zero wobble',
+    stiffness: 520,
+    damping: 38,
+    mass: 0.85,
+    cssCurve: 'cubic-bezier(0.12, 0.95, 0.24, 1)',
+    durationMs: 135,
+  },
+  velvet: {
+    id: 'velvet',
+    label: 'Velvet Smooth',
+    description: 'Unhurried, cinematic window & panel settle',
+    stiffness: 170,
+    damping: 26,
+    mass: 1.2,
+    cssCurve: 'cubic-bezier(0.25, 0.85, 0.25, 1)',
+    durationMs: 320,
+  },
+  springy: {
+    id: 'springy',
+    label: 'Hyper Spring',
+    description: 'Energetic recoil with expressive snap-back',
+    stiffness: 460,
+    damping: 15,
+    mass: 0.88,
+    cssCurve: 'cubic-bezier(0.32, 1.78, 0.58, 1)',
+    durationMs: 280,
   },
 };
 
@@ -168,3 +267,25 @@ export function getPhysicsCssVars(presetId: SpringPresetId = 'expressive'): Reco
     '--nos-spring-ms': `${cfg.durationMs}ms`,
   };
 }
+
+/**
+ * Maps physics preset + expression level + speed multiplier to runtime CSS variables.
+ */
+export function getExpressionCssVars(
+  presetId: SpringPresetId = 'expressive',
+  expression: MotionExpression = 'expressive',
+  speed = 1
+): Record<string, string> {
+  const cfg = SPRING_PRESETS[presetId] || SPRING_PRESETS.expressive;
+  const expr = MOTION_EXPRESSIONS[expression] || MOTION_EXPRESSIONS.expressive;
+  const clampedSpeed = Math.max(0.6, Math.min(1.6, Number.isFinite(speed) ? speed : 1));
+  const scaledMs = Math.round(cfg.durationMs / (clampedSpeed * (expr.speedScale * 0.25 + 0.75)));
+  return {
+    '--nos-ease': cfg.cssCurve,
+    '--nos-spring-ms': `${Math.max(85, Math.min(480, scaledMs))}ms`,
+    '--nos-expr-hover-scale': String(expr.hoverScale),
+    '--nos-expr-press-scale': String(expr.pressScale),
+    '--nos-expr-lift': `-${expr.hoverLiftPx}px`,
+  };
+}
+

@@ -1,7 +1,11 @@
 import {
   CURRENT_SETTINGS_VERSION,
+  DEFAULT_ACCESSIBILITY_SETTINGS,
   DEFAULT_AVATAR,
+  DEFAULT_KEYBOARD_SETTINGS,
   DEFAULT_LOCALE,
+  DEFAULT_MOUSE_SETTINGS,
+  DEFAULT_PRINTER_SETTINGS,
   DEFAULT_SETTINGS,
   DEFAULT_WEATHER,
   type AppId,
@@ -15,9 +19,20 @@ import {
 } from '../types/os.ts';
 
 export const WORKSPACE_EDGE_PAD = 6;
-export const WINDOW_TITLEBAR_H = 40;
+export const WINDOW_TITLEBAR_H = 44;
 export const Z_COMPACT_THRESHOLD = 500;
 const SESSION_SCHEMA_VERSION = 1;
+
+export const GLASS_OPACITY_BY_MODE: Record<'clear' | 'balanced' | 'solid', number> = {
+  clear: 50,
+  balanced: 75,
+  solid: 95,
+};
+
+export function clampGlassOpacity(val: unknown): number | undefined {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return undefined;
+  return Math.max(35, Math.min(100, Math.round(val)));
+}
 
 export function clampBackdropBlur(val: unknown): number | undefined {
   if (typeof val !== 'number' || !Number.isFinite(val)) return undefined;
@@ -376,6 +391,54 @@ export function migrateUserSettings(raw: Partial<UserSettings> | null | undefine
           : 'manual',
     },
     backdropBlurPx: clampBackdropBlur(input.backdropBlurPx),
+    glassOpacity: clampGlassOpacity(input.glassOpacity),
+    seedMode:
+      input.seedMode === 'wallpaper' || input.seedMode === 'custom' ? input.seedMode : 'theme',
+    seedColor:
+      typeof input.seedColor === 'string' && /^#[0-9a-fA-F]{3,6}$/.test(input.seedColor.trim())
+        ? input.seedColor.trim()
+        : undefined,
+    motionExpression:
+      input.motionExpression === 'subtle' ||
+      input.motionExpression === 'balanced' ||
+      input.motionExpression === 'expressive' ||
+      input.motionExpression === 'playful'
+        ? input.motionExpression
+        : 'expressive',
+    motionSpeed:
+      typeof input.motionSpeed === 'number' && Number.isFinite(input.motionSpeed)
+        ? Math.max(0.6, Math.min(1.6, Number(input.motionSpeed.toFixed(2))))
+        : 1,
+    brightness:
+      typeof input.brightness === 'number' && Number.isFinite(input.brightness)
+        ? Math.max(40, Math.min(100, Math.round(input.brightness)))
+        : 100,
+    nightLight: Boolean(input.nightLight),
+    nightLightStrength:
+      typeof input.nightLightStrength === 'number' && Number.isFinite(input.nightLightStrength)
+        ? Math.max(0, Math.min(100, Math.round(input.nightLightStrength)))
+        : 45,
+    doNotDisturb: Boolean(input.doNotDisturb),
+    uiScale:
+      typeof input.uiScale === 'number' && Number.isFinite(input.uiScale)
+        ? Math.max(90, Math.min(125, Math.round(input.uiScale)))
+        : 100,
+    mouse: {
+      ...DEFAULT_MOUSE_SETTINGS,
+      ...(input.mouse && typeof input.mouse === 'object' ? input.mouse : {}),
+    },
+    keyboard: {
+      ...DEFAULT_KEYBOARD_SETTINGS,
+      ...(input.keyboard && typeof input.keyboard === 'object' ? input.keyboard : {}),
+    },
+    printer: {
+      ...DEFAULT_PRINTER_SETTINGS,
+      ...(input.printer && typeof input.printer === 'object' ? input.printer : {}),
+    },
+    accessibility: {
+      ...DEFAULT_ACCESSIBILITY_SETTINGS,
+      ...(input.accessibility && typeof input.accessibility === 'object' ? input.accessibility : {}),
+    },
     settingsVersion: CURRENT_SETTINGS_VERSION,
   };
 

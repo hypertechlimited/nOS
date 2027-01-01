@@ -68,7 +68,7 @@ export function securityHeaders(isProd: boolean) {
       "font-src 'self' https://fonts.gstatic.com data:",
       "img-src 'self' data: blob: https://*.tile.openstreetmap.org https://*.tile.openstreetmap.fr https://*.basemaps.cartocdn.com https://*.tile.opentopomap.org https://server.arcgisonline.com",
       "media-src 'self' blob: data:",
-      "connect-src 'self' ws: wss: https://nominatim.openstreetmap.org https://router.project-osrm.org https://overpass-api.de",
+      "connect-src 'self' ws: wss: https://nominatim.openstreetmap.org https://router.project-osrm.org https://overpass-api.de https://api.open-meteo.com https://geocoding-api.open-meteo.com",
       "worker-src 'self' blob:",
       "child-src 'self' blob:",
       "frame-src 'self' blob: data: https://www.youtube-nocookie.com https://www.youtube.com https://www.openstreetmap.org",

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Columns2, Copy, Cpu, Terminal as TermIcon } from 'lucide-react';
 import { apiFetch, formatBytes } from '../lib/api';
 import { APP_REGISTRY, findAppForFile } from '../lib/apps';
+import { THEME_IDS } from '../lib/themes';
 import { clipboardService } from '../services/clipboardService';
 import { platformHal } from '../services/hal';
 import { nativeKernel } from '../services/kernel';
@@ -74,7 +75,7 @@ const COMMANDS = [
   'sysinfo',
 ];
 
-const THEMES: ThemeId[] = ['liquid', 'paper', 'midnight', 'ocean', 'sunset'];
+const THEMES: ThemeId[] = THEME_IDS;
 
 const RUNTIME_MATRIX = [
   {
@@ -337,6 +338,7 @@ export const TerminalApp: React.FC<AppRuntimeProps> = ({
               'Search:   grep <text> [file|dir], find [dir] <query>, stat <path>, df',
               'Edit:     touch <file>, mkdir <dir>, cp <src> <dst>, mv <src> <dst>, rm [-f] <path>, edit <file>',
               'Services: ps, top, kill <id|app>, service [ls|start|stop|restart <id>], hal, clip [ls|copy <text>]',
+              'Kernel:   kstat, mem, ipc [send <ch> <msg>], syscall, caps',
               'System:   sysinfo, whoami, date, uptime, runtime, wasm [n]',
               'Shell:    echo <text>, open <app|file>, gpu, theme <liquid|paper|midnight|ocean|sunset>, clear',
               'Redirect: <cmd> > <file> (overwrite) or <cmd> >> <file> (append)',
@@ -612,6 +614,69 @@ export const TerminalApp: React.FC<AppRuntimeProps> = ({
               `COI/SAB:  COI=${snap.coiActive} · SAB=${snap.sharedArrayBuffer}`,
               `Power:    WakeLock=${snap.wakeLockSupported ? (snap.wakeLockActive ? 'active' : 'standby') : 'unsupported'}`,
             ].join('\n')
+          );
+          break;
+        }
+        case 'kstat': {
+          const procs = nativeKernel.getProcesses();
+          const mem = nativeKernel.getMemoryStats();
+          const ipc = nativeKernel.getIpcHistory(20);
+          emitOut(
+            [
+              `nOS Kernel v2.0 · uptime=${Math.round(nativeKernel.getUptimeMs() / 1000)}s · ticks=${nativeKernel.getSchedulerTicks()}`,
+              `Processes: ${procs.length} (running=${procs.filter((p) => p.state === 'running').length}, sleeping=${procs.filter((p) => p.state === 'sleeping').length}, blocked=${procs.filter((p) => p.state === 'blocked').length})`,
+              `Memory:    ${mem.usedPages}/${mem.totalPages} pages (${mem.utilizationPct}% · ${mem.pageSizeKb} KB/page · faults=${mem.pageFaults})`,
+              `IPC Bus:   ${ipc.length} recent messages · Syscalls logged: ${nativeKernel.getSyscallLog(200).length}`,
+            ].join('\n')
+          );
+          break;
+        }
+        case 'mem': {
+          const mem = nativeKernel.getMemoryStats();
+          emitOut(
+            [
+              `Total Slab:   ${((mem.totalPages * mem.pageSizeKb) / 1024).toFixed(1)} MB (${mem.totalPages} x ${mem.pageSizeKb} KB)`,
+              `Used Pages:   ${mem.usedPages} (${mem.utilizationPct}%)`,
+              `Free Pages:   ${mem.freePages}`,
+              `Kernel Pages: ${mem.kernelPages} · User Pages: ${mem.userPages}`,
+              `Page Faults:  ${mem.pageFaults}`,
+            ].join('\n')
+          );
+          break;
+        }
+        case 'ipc': {
+          const sub = (cmdArgs[0] || 'ls').toLowerCase();
+          if (sub === 'send') {
+            const ch = cmdArgs[1] || 'shell';
+            const body = cmdArgs.slice(2).join(' ') || 'ping';
+            const msg = nativeKernel.sendIpc(ch, 'terminal', body);
+            emitOut(`Sent ${msg.id} -> ${msg.channel} (${msg.deliveredTo} listener(s))`);
+          } else {
+            const items = nativeKernel.getIpcHistory(12);
+            emitOut(
+              items.length === 0
+                ? '(no IPC messages yet — try: ipc send demo hello)'
+                : items.map((m) => `${m.id}  ${m.channel.padEnd(14)}  from=${m.sender}  ${JSON.stringify(m.payload)}`).join('\n')
+            );
+          }
+          break;
+        }
+        case 'syscall': {
+          const logs = nativeKernel.getSyscallLog(15);
+          emitOut(
+            logs
+              .map((s) => `#${String(s.id).padEnd(3)} ${s.name.padEnd(14)} ${s.status.padEnd(6)} ${s.latencyMs}ms  ${s.caller}`)
+              .join('\n')
+          );
+          break;
+        }
+        case 'caps': {
+          const list = nativeKernel.listAllCapabilityGrants();
+          emitOut(
+            list
+              .slice(0, 16)
+              .map((c) => `${c.subject.padEnd(16)} ${c.capabilities.join(', ')}`)
+              .join('\n')
           );
           break;
         }

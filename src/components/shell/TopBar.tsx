@@ -26,6 +26,7 @@ import {
   type AppId,
   type OsNotificationItem,
   type PublicUser,
+  type SnapPreviewZone,
   type SnapZone,
   type SystemInfo,
   type UserSettings,
@@ -73,6 +74,7 @@ interface TopBarProps {
   onTileWindows: () => void;
   onResetAllBounds: () => void;
   onSnapWindow: (id: string, side: SnapZone) => void;
+  onPreviewSnapZone?: (zone: SnapPreviewZone) => void;
   onMinimizeWindow: (id: string) => void;
   onToggleMaximize: (id: string) => void;
   onCloseWindow: (id: string) => void;
@@ -117,6 +119,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onTileWindows,
   onResetAllBounds,
   onSnapWindow,
+  onPreviewSnapZone,
   onMinimizeWindow,
   onToggleMaximize,
   onCloseWindow,
@@ -210,6 +213,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           onTileWindows={onTileWindows}
           onResetAllBounds={onResetAllBounds}
           onSnapWindow={onSnapWindow}
+          onPreviewSnapZone={onPreviewSnapZone}
           onMinimizeWindow={onMinimizeWindow}
           onToggleMaximize={onToggleMaximize}
           onCloseWindow={onCloseWindow}

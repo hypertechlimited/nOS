@@ -11,7 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { APP_REGISTRY, findAppForFile } from '../../lib/apps';
-import type { AppId, ThemeId, VfsEntry, WindowLaunchArgs } from '../../types/os';
+import type { AppId, ThemeId, VfsEntry, WindowLaunchArgs, WrappedPwaPackage } from '../../types/os';
 import { AppIconBadge } from '../AppIconBadge';
 
 interface DesktopGridProps {
@@ -31,8 +31,10 @@ interface DesktopGridProps {
   onDeleteEntry: (entry: VfsEntry) => void;
   onNewFolder: () => void;
   onNewFile: () => void;
+  wrappedApps?: WrappedPwaPackage[];
   onRefreshDesktop: () => void;
   onTileWindows: () => void;
+  onOpenWidgets?: () => void;
 }
 
 export const DesktopGrid: React.FC<DesktopGridProps> = ({
@@ -52,11 +54,13 @@ export const DesktopGrid: React.FC<DesktopGridProps> = ({
   onDeleteEntry,
   onNewFolder,
   onNewFile,
+  wrappedApps = [],
   onRefreshDesktop,
   onTileWindows,
+  onOpenWidgets,
 }) => {
   const desktopShortcuts = APP_REGISTRY.filter((a) => a.desktopShortcut);
-  const darkLabelOnLight = theme === 'paper' && wallpaper === 'vector:orbital';
+  const darkLabelOnLight = (theme === 'paper' || theme === 'parchment') && wallpaper === 'vector:orbital';
   const labelClass = darkLabelOnLight
     ? 'text-slate-900 font-semibold'
     : 'text-white font-medium drop-shadow';
@@ -95,15 +99,40 @@ export const DesktopGrid: React.FC<DesktopGridProps> = ({
                 e.stopPropagation();
                 onAppContextMenu(app.id, e.clientX, e.clientY);
               }}
-              className="nos-desktop-item group flex w-20 flex-col items-center gap-1 rounded-2xl p-2 text-center transition-colors hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-[var(--nos-primary)]/60"
+              className="nos-desktop-item nos-desktop-icon-anim group flex w-20 flex-col items-center gap-1 rounded-2xl p-2 text-center hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-[var(--nos-primary)]/60"
               title={`${app.name} (Right-click for options)`}
             >
-              <AppIconBadge
-                appId={app.id}
-                size="lg"
-                className="shadow-lg transition-transform duration-150 group-hover:scale-105"
-              />
+              <span className="nos-icon-badge-wrap">
+                <AppIconBadge
+                  appId={app.id}
+                  size="lg"
+                  className="shadow-md transition-transform duration-150 group-hover:scale-105"
+                />
+              </span>
               <span className={`w-full truncate text-[11px] leading-tight ${labelClass}`}>{app.name}</span>
+            </button>
+          ))}
+
+          {wrappedApps.map((pkg) => (
+            <button
+              key={`pwa-${pkg.id}`}
+              type="button"
+              onClick={() => {
+                if (isMobile) onOpenApp('webapp', { webappPkgId: pkg.id });
+              }}
+              onDoubleClick={() => {
+                if (!isMobile) onOpenApp('webapp', { webappPkgId: pkg.id });
+              }}
+              className="nos-desktop-item nos-desktop-icon-anim group flex w-20 flex-col items-center gap-1 rounded-2xl p-2 text-center hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-[var(--nos-primary)]/60"
+              title={`${pkg.name} (Wrapped PWA)`}
+            >
+              <span
+                className="nos-icon-badge-wrap flex h-12 w-12 items-center justify-center rounded-[14px] text-lg font-bold text-white shadow-md transition-transform duration-150 group-hover:scale-105"
+                style={{ background: `linear-gradient(145deg, ${pkg.accent || '#3b82f6'}, #1e293b)` }}
+              >
+                {(pkg.shortName || pkg.name || 'A').slice(0, 2).toUpperCase()}
+              </span>
+              <span className={`w-full truncate text-[11px] leading-tight ${labelClass}`}>{pkg.shortName || pkg.name}</span>
             </button>
           ))}
 
@@ -271,6 +300,19 @@ export const DesktopGrid: React.FC<DesktopGridProps> = ({
                 <LayoutGrid className="h-3.5 w-3.5" />
                 Tile Open Windows
               </button>
+              {onOpenWidgets && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSetMenu(null);
+                    onOpenWidgets();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-white/10"
+                >
+                  <LayoutGrid className="h-3.5 w-3.5 text-[var(--nos-primary)]" />
+                  Desktop Widgets…
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {

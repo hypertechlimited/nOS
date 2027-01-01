@@ -1,7 +1,17 @@
-import type { SpringPresetId } from '../lib/physics';
+import type { MotionExpression, SpringPresetId } from '../lib/physics';
 
-export type ThemeId = 'liquid' | 'midnight' | 'ocean' | 'sunset' | 'paper';
+export type ThemeId =
+  | 'liquid'
+  | 'atelier'
+  | 'parchment'
+  | 'aurora'
+  | 'graphite'
+  | 'midnight'
+  | 'ocean'
+  | 'sunset'
+  | 'paper';
 export type GlassMode = 'clear' | 'balanced' | 'solid';
+export type SeedMode = 'theme' | 'wallpaper' | 'custom';
 export type SoundPack = 'crystal' | 'minimal' | 'retro';
 export type LayoutMode = 'desktop' | 'tablet' | 'mobile';
 
@@ -29,7 +39,10 @@ export type AppId =
   | 'gmail'
   | 'kernellogs'
   | 'messenger'
-  | 'remote';
+  | 'remote'
+  | 'devstudio'
+  | 'webapp'
+  | 'browser';
 
 export type AvatarPresetId = 'orbit' | 'prism' | 'aurora' | 'lotus' | 'bot' | 'wave';
 
@@ -131,6 +144,66 @@ export interface WindowThumbnail {
   capturedAt: number;
 }
 
+export interface MouseSettings {
+  pointerSize: 'normal' | 'large';
+  pointerSpeed: number;
+  naturalScroll: boolean;
+  doubleClickMs: number;
+  primaryButton: 'left' | 'right';
+  hapticFeedback: boolean;
+}
+
+export interface KeyboardSettings {
+  layout: string;
+  repeatDelayMs: number;
+  repeatRate: number;
+  focusOutline: boolean;
+  shortcutHints: boolean;
+}
+
+export interface PrinterSettings {
+  paperSize: 'A4' | 'Letter' | 'Legal';
+  orientation: 'portrait' | 'landscape';
+  colorMode: 'color' | 'grayscale';
+  includeBackground: boolean;
+}
+
+export interface AccessibilitySettings {
+  highContrast: boolean;
+  largeText: boolean;
+  boldText: boolean;
+}
+
+export const DEFAULT_MOUSE_SETTINGS: MouseSettings = {
+  pointerSize: 'normal',
+  pointerSpeed: 1,
+  naturalScroll: true,
+  doubleClickMs: 320,
+  primaryButton: 'left',
+  hapticFeedback: true,
+};
+
+export const DEFAULT_KEYBOARD_SETTINGS: KeyboardSettings = {
+  layout: 'en-US',
+  repeatDelayMs: 300,
+  repeatRate: 30,
+  focusOutline: true,
+  shortcutHints: true,
+};
+
+export const DEFAULT_PRINTER_SETTINGS: PrinterSettings = {
+  paperSize: 'A4',
+  orientation: 'portrait',
+  colorMode: 'color',
+  includeBackground: false,
+};
+
+export const DEFAULT_ACCESSIBILITY_SETTINGS: AccessibilitySettings = {
+  highContrast: false,
+  largeText: false,
+  boldText: false,
+};
+
 export const CURRENT_SETTINGS_VERSION = 3;
 
 export interface UserSettings {
@@ -149,6 +222,25 @@ export interface UserSettings {
   locale?: UserLocaleSettings;
   weather?: WeatherSettings;
   backdropBlurPx?: number;
+  glassOpacity?: number;
+  seedMode?: SeedMode;
+  seedColor?: string;
+  motionExpression?: MotionExpression;
+  motionSpeed?: number;
+  brightness?: number;
+  nightLight?: boolean;
+  nightLightStrength?: number;
+  doNotDisturb?: boolean;
+  uiScale?: number;
+  mouse?: MouseSettings;
+  keyboard?: KeyboardSettings;
+  printer?: PrinterSettings;
+  accessibility?: AccessibilitySettings;
+  widgets?: DesktopWidgetConfig[];
+  showWidgets?: boolean;
+  showDockTrash?: boolean;
+  animateIcons?: boolean;
+  colorScheme?: 'auto' | 'light' | 'dark';
 }
 
 export const DEFAULT_WEATHER: WeatherSettings = {
@@ -193,12 +285,29 @@ export const DEFAULT_SETTINGS: UserSettings = {
     'preview',
     'video',
     'appstore',
+    'browser',
   ],
   fluidLighting: true,
   physicsPreset: 'expressive',
+  motionExpression: 'expressive',
+  motionSpeed: 1,
+  seedMode: 'theme',
   avatar: DEFAULT_AVATAR,
   locale: DEFAULT_LOCALE,
   weather: DEFAULT_WEATHER,
+  brightness: 100,
+  nightLight: false,
+  nightLightStrength: 45,
+  doNotDisturb: false,
+  uiScale: 100,
+  mouse: DEFAULT_MOUSE_SETTINGS,
+  keyboard: DEFAULT_KEYBOARD_SETTINGS,
+  printer: DEFAULT_PRINTER_SETTINGS,
+  accessibility: DEFAULT_ACCESSIBILITY_SETTINGS,
+  showWidgets: true,
+  showDockTrash: true,
+  animateIcons: true,
+  colorScheme: 'auto',
 };
 
 export interface RecentFileEntry {
@@ -273,6 +382,7 @@ export type AppPermission =
   | 'vfs:read'
   | 'vfs:write'
   | 'network'
+  | 'location'
   | 'audio'
   | 'camera'
   | 'pty'
@@ -327,6 +437,37 @@ export interface NativeServiceDescriptor {
   critical?: boolean;
 }
 
+export interface HalLocationReading {
+  latitude: number;
+  longitude: number;
+  accuracyMeters: number | null;
+  altitudeMeters: number | null;
+  headingDeg: number | null;
+  speedMps: number | null;
+  timestamp: number;
+  precision: 'exact' | 'coarse';
+  source: 'browser-geolocation' | 'tauri-native' | 'linux-geoclue2';
+}
+
+export interface HalNetworkFetchOptions {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  timeoutMs?: number;
+}
+
+export interface HalNetworkFetchResult {
+  ok: boolean;
+  status: number;
+  statusText: string;
+  finalUrl: string;
+  headers: Record<string, string>;
+  body: string;
+  truncated: boolean;
+  elapsedMs: number;
+  transport: 'server-proxy' | 'direct-fetch';
+}
+
 export interface HalCapabilitiesSnapshot {
   target: HalTarget | 'bios-target';
   cpuCores: number;
@@ -345,11 +486,13 @@ export interface HalCapabilitiesSnapshot {
   sharedArrayBuffer: boolean;
   wakeLockSupported: boolean;
   wakeLockActive: boolean;
+  geolocationSupported?: boolean;
   storageUsageBytes: number | null;
   storageQuotaBytes: number | null;
   controllers?: {
     power: boolean;
     network: boolean;
+    location?: boolean;
     audio: boolean;
     display: boolean;
     storage: boolean;
@@ -373,6 +516,8 @@ export interface WindowLaunchArgs {
     subject?: string;
     body?: string;
   };
+  webappPkgId?: string;
+  searchQuery?: string;
 }
 
 export interface WindowState {
@@ -615,5 +760,145 @@ export interface RemoteWindowSnapshot {
   snapped: string;
   focused: boolean;
 }
+
+// ---- Desktop & Dock Widgets ----
+
+export type DesktopWidgetKind =
+  | 'notes'
+  | 'clock'
+  | 'weather'
+  | 'battery'
+  | 'sysmon'
+  | 'timer'
+  | 'music'
+  | 'calendar'
+  | 'tasks';
+
+export interface DesktopWidgetConfig {
+  id: string;
+  kind: DesktopWidgetKind;
+  enabled: boolean;
+  x: number;
+  y: number;
+  size?: 'sm' | 'md';
+}
+
+// ---- Advanced nOS Kernel Primitives ----
+
+export type KernelProcessState = 'running' | 'ready' | 'sleeping' | 'blocked' | 'zombie';
+
+export type KernelSignal = 'SIGINT' | 'SIGTERM' | 'SIGSTOP' | 'SIGCONT' | 'SIGKILL';
+
+export type KernelCapability =
+  | 'vfs:read'
+  | 'vfs:write'
+  | 'network'
+  | 'location'
+  | 'audio'
+  | 'clipboard'
+  | 'notify'
+  | 'storage'
+  | 'ipc:send'
+  | 'kernel:read'
+  | 'pwa:wrap'
+  | 'system:power';
+
+export type KernelSyscallName =
+  | 'sys_open'
+  | 'sys_read'
+  | 'sys_write'
+  | 'sys_spawn'
+  | 'sys_kill'
+  | 'sys_ipc_send'
+  | 'sys_mem_alloc'
+  | 'sys_mem_free'
+  | 'sys_mem_stat'
+  | 'sys_cap_check';
+
+export interface KernelProcess {
+  pid: number;
+  ppid: number;
+  name: string;
+  appId?: string;
+  windowId?: string;
+  kind: 'kernel' | 'daemon' | 'app' | 'sandbox';
+  state: KernelProcessState;
+  priority: number;
+  cpuTicks: number;
+  cpuTimeMs: number;
+  pages: number;
+  capabilities: KernelCapability[];
+  startedAt: number;
+  lastSignal?: KernelSignal;
+}
+
+export interface KernelMemoryStats {
+  pageSizeKb: number;
+  totalPages: number;
+  usedPages: number;
+  freePages: number;
+  kernelPages: number;
+  userPages: number;
+  pageFaults: number;
+  utilizationPct: number;
+}
+
+export interface KernelIpcMessage {
+  id: string;
+  ts: number;
+  channel: string;
+  sender: string;
+  payload: unknown;
+  deliveredTo: number;
+}
+
+export interface KernelSyscallRecord {
+  id: number;
+  ts: number;
+  name: KernelSyscallName;
+  caller: string;
+  args: Record<string, unknown>;
+  status: 'ok' | 'denied' | 'error';
+  latencyMs: number;
+}
+
+export type KernelPowerProfile = 'eco' | 'balanced' | 'performance';
+
+export interface KernelEfficiencySummary {
+  profile: KernelPowerProfile;
+  tickIntervalMs: number;
+  quantumMs: number;
+  activeProcesses: number;
+  sleepingProcesses: number;
+  blockedProcesses: number;
+  reclaimedPagesTotal: number;
+  avgSyscallLatencyMs: number;
+  bottlenecks: Array<{
+    id: string;
+    severity: 'ok' | 'warn' | 'high';
+    area: string;
+    detail: string;
+    recommendation: string;
+  }>;
+}
+
+// ---- Wrapped PWA Packages (nOS Native SDK / Dev Studio) ----
+
+export interface WrappedPwaPackage {
+  id: string;
+  name: string;
+  shortName: string;
+  description: string;
+  version: string;
+  accent: string;
+  mode: 'html' | 'url';
+  html?: string;
+  url?: string;
+  capabilities: KernelCapability[];
+  manifestJson?: string;
+  installedAt: number;
+  updatedAt: number;
+}
+
 
 

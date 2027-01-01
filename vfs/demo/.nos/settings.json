@@ -1,10 +1,10 @@
 {
   "settingsVersion": 3,
-  "theme": "paper",
-  "glassMode": "balanced",
+  "theme": "parchment",
+  "glassMode": "solid",
   "wallpaper": "vector:orbital",
   "soundEnabled": true,
-  "soundVolume": 0.7,
+  "soundVolume": 0.75,
   "soundPack": "crystal",
   "reducedMotion": false,
   "pinnedApps": [
@@ -19,8 +19,11 @@
     "taskmgr",
     "settings"
   ],
-  "fluidLighting": true,
+  "fluidLighting": false,
   "physicsPreset": "expressive",
+  "motionExpression": "expressive",
+  "motionSpeed": 1,
+  "seedMode": "custom",
   "avatar": {
     "kind": "preset",
     "value": "orbit"
@@ -36,5 +39,115 @@
       "America/New_York",
       "Asia/Tokyo"
     ]
-  }
+  },
+  "weather": {
+    "lat": 27.7172,
+    "lon": 85.324,
+    "label": "Kathmandu",
+    "unit": "c",
+    "source": "manual"
+  },
+  "brightness": 100,
+  "nightLight": false,
+  "nightLightStrength": 45,
+  "doNotDisturb": false,
+  "uiScale": 100,
+  "mouse": {
+    "pointerSize": "normal",
+    "pointerSpeed": 1,
+    "naturalScroll": true,
+    "doubleClickMs": 320,
+    "primaryButton": "left",
+    "hapticFeedback": true
+  },
+  "keyboard": {
+    "layout": "en-US",
+    "repeatDelayMs": 300,
+    "repeatRate": 30,
+    "focusOutline": true,
+    "shortcutHints": true
+  },
+  "printer": {
+    "paperSize": "A4",
+    "orientation": "portrait",
+    "colorMode": "color",
+    "includeBackground": false
+  },
+  "accessibility": {
+    "highContrast": false,
+    "largeText": false,
+    "boldText": false
+  },
+  "showWidgets": true,
+  "showDockTrash": true,
+  "animateIcons": true,
+  "colorScheme": "auto",
+  "backdropBlurPx": 40,
+  "glassOpacity": 95,
+  "seedColor": "#2563eb",
+  "widgets": [
+    {
+      "id": "w-notes",
+      "kind": "notes",
+      "enabled": true,
+      "x": 839,
+      "y": 66
+    },
+    {
+      "id": "w-clock",
+      "kind": "clock",
+      "enabled": true,
+      "x": 580,
+      "y": 176
+    },
+    {
+      "id": "w-sysmon",
+      "kind": "sysmon",
+      "enabled": true,
+      "x": 579,
+      "y": 18
+    },
+    {
+      "id": "w-tasks",
+      "kind": "tasks",
+      "enabled": false,
+      "x": 720,
+      "y": 24
+    },
+    {
+      "id": "w-weather",
+      "kind": "weather",
+      "enabled": false,
+      "x": 720,
+      "y": 240
+    },
+    {
+      "id": "w-calendar",
+      "kind": "calendar",
+      "enabled": false,
+      "x": 720,
+      "y": 374
+    },
+    {
+      "id": "w-timer",
+      "kind": "timer",
+      "enabled": false,
+      "x": 460,
+      "y": 24
+    },
+    {
+      "id": "w-battery",
+      "kind": "battery",
+      "enabled": false,
+      "x": 460,
+      "y": 170
+    },
+    {
+      "id": "w-music",
+      "kind": "music",
+      "enabled": false,
+      "x": 460,
+      "y": 295
+    }
+  ]
 }

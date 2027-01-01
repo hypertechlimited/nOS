@@ -47,6 +47,7 @@ import {
   searchWeatherLocations,
   validateCoordinates,
 } from './server/weather.ts';
+import { proxyExternalRequest } from './server/net.ts';
 import {
   copyUserEntry,
   createSnapshot,
@@ -156,6 +157,43 @@ async function bootstrap() {
       res.status(502).json({
         error: err instanceof Error ? err.message : 'Location search temporarily unavailable.',
       });
+    }
+  });
+
+  // ── Kore.net External HTTP Proxy (authenticated, SSRF-guarded) ──────────
+  const netLimiter = createRateLimiter({
+    windowMs: 60_000,
+    max: 60,
+    message: 'Network proxy rate limit exceeded. Please wait a moment.',
+  });
+
+  app.post('/api/net/fetch', requireAuth, netLimiter, async (req: AuthenticatedRequest, res) => {
+    try {
+      const { url, method, headers, body, timeoutMs } = req.body || {};
+      const result = await proxyExternalRequest({
+        url: String(url || ''),
+        method: typeof method === 'string' ? method : 'GET',
+        headers: headers && typeof headers === 'object' ? headers : undefined,
+        body: typeof body === 'string' ? body : undefined,
+        timeoutMs: typeof timeoutMs === 'number' ? timeoutMs : undefined,
+      });
+      res.json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'External request failed.';
+      const isValidation =
+        /URL|permitted|blocked|private|loopback|internal|allowed|limit|Invalid/i.test(msg);
+      if (isValidation) {
+        appendAuditEvent({
+          actorUserId: req.user?.id,
+          actorUsername: req.user?.username || 'unknown',
+          category: 'remote',
+          level: 'warn',
+          action: 'net.proxy_blocked',
+          detail: msg,
+          ip: req.ip,
+        });
+      }
+      res.status(isValidation ? 400 : 502).json({ error: msg });
     }
   });
 

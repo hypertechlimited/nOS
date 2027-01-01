@@ -25,6 +25,7 @@ import { AppIconBadge } from '../components/AppIconBadge';
 import { apiFetch, formatBytes } from '../lib/api';
 import { platformHal } from '../services/hal';
 import { nativeKernel } from '../services/kernel';
+import { KernelInspectorPanel } from './KernelInspectorPanel';
 import type {
   AppRuntimeProps,
   HalCapabilitiesSnapshot,
@@ -34,7 +35,7 @@ import type {
 } from '../types/os';
 
 type SortKey = 'zIndex' | 'title' | 'uptime' | 'status';
-type TaskTab = 'processes' | 'services' | 'hal';
+type TaskTab = 'processes' | 'services' | 'kernel' | 'hal';
 
 interface PerfMemory {
   usedJSHeapSize: number;
@@ -224,7 +225,7 @@ export const TaskManagerApp: React.FC<AppRuntimeProps> = ({
   const latest = serverMetrics?.current;
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-black/10 text-xs text-[var(--nos-text)]">
+    <div style={{ background: 'var(--nos-fill)' }} className="flex h-full min-h-0 flex-col text-xs text-[var(--nos-text)]">
       {/* Top Toolbar & Tab Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--nos-border)] px-4 py-2">
         <div className="flex flex-wrap items-center gap-1">
@@ -246,11 +247,19 @@ export const TaskManagerApp: React.FC<AppRuntimeProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setTab('kernel')}
+            className={`nos-btn py-1 px-2.5 text-[11px] ${tab === 'kernel' ? 'nos-btn-primary' : ''}`}
+          >
+            <Cpu className="h-3.5 w-3.5" />
+            Kernel
+          </button>
+          <button
+            type="button"
             onClick={() => setTab('hal')}
             className={`nos-btn py-1 px-2.5 text-[11px] ${tab === 'hal' ? 'nos-btn-primary' : ''}`}
           >
             <Cpu className="h-3.5 w-3.5" />
-            HAL & Hardware
+            HAL &amp; Hardware
           </button>
         </div>
 
@@ -285,13 +294,13 @@ export const TaskManagerApp: React.FC<AppRuntimeProps> = ({
       {tab === 'processes' && (
         <>
           {/* Live Historical Sparklines */}
-          <div className="grid grid-cols-1 gap-px border-b border-[var(--nos-border)] bg-[var(--nos-border)] sm:grid-cols-3">
-            <div className="bg-[rgb(var(--nos-surface-strong-rgb))] px-3.5 py-2.5">
+          <div className="grid grid-cols-1 gap-2 border-b border-[var(--nos-border)] px-3.5 py-2.5 sm:grid-cols-3">
+            <div style={{ background: 'var(--nos-fill)' }} className="rounded-xl border border-[var(--nos-border)] px-3 py-2">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="text-[10px] uppercase tracking-wider text-[var(--nos-muted)]">
                   Server CPU ({serverMetrics?.cpuCores || '—'} cores)
                 </span>
-                <span className="font-mono-tabular text-sm font-semibold text-[#6da8ff]">
+                <span className="font-mono-tabular text-sm font-semibold text-[#2f6fde] dark:text-[#7db3ff]">
                   {latest ? `${latest.cpuPercent.toFixed(1)}%` : metricsError ? 'Err' : '—'}
                 </span>
               </div>
@@ -318,12 +327,12 @@ export const TaskManagerApp: React.FC<AppRuntimeProps> = ({
               </div>
             </div>
 
-            <div className="bg-[rgb(var(--nos-surface-strong-rgb))] px-3.5 py-2.5">
+            <div style={{ background: 'var(--nos-fill)' }} className="rounded-xl border border-[var(--nos-border)] px-3 py-2">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="text-[10px] uppercase tracking-wider text-[var(--nos-muted)]">
                   Server RAM {latest ? `(${formatBytes(latest.rssBytes)} RSS)` : ''}
                 </span>
-                <span className="font-mono-tabular text-sm font-semibold text-emerald-400">
+                <span className="font-mono-tabular text-sm font-semibold text-emerald-700 dark:text-emerald-400">
                   {latest ? `${latest.ramPercent.toFixed(1)}%` : metricsError ? 'Err' : '—'}
                 </span>
               </div>
@@ -350,12 +359,12 @@ export const TaskManagerApp: React.FC<AppRuntimeProps> = ({
               </div>
             </div>
 
-            <div className="bg-[rgb(var(--nos-surface-strong-rgb))] px-3.5 py-2.5">
+            <div style={{ background: 'var(--nos-fill)' }} className="rounded-xl border border-[var(--nos-border)] px-3 py-2">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="text-[10px] uppercase tracking-wider text-[var(--nos-muted)]">
                   Browser JS Heap
                 </span>
-                <span className="font-mono-tabular text-sm font-semibold text-violet-400">
+                <span className="font-mono-tabular text-sm font-semibold text-violet-700 dark:text-violet-400">
                   {heap ? formatBytes(heap.usedJSHeapSize) : 'N/A'}
                 </span>
               </div>
@@ -383,7 +392,7 @@ export const TaskManagerApp: React.FC<AppRuntimeProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-b border-[var(--nos-border)] bg-white/[0.02] px-4 py-1.5 text-[11px] text-[var(--nos-muted)] font-mono-tabular">
+          <div style={{ background: 'var(--nos-fill)' }} className="flex flex-wrap items-center gap-x-5 gap-y-1 border-b border-[var(--nos-border)] px-4 py-1.5 text-[11px] text-[var(--nos-muted)] font-mono-tabular">
             <span>
               Windows: <strong className="text-[var(--nos-text)]">{wm.windows.length}</strong> ({minimizedCount} min{crashedCount > 0 ? `, ${crashedCount} err` : ''})
             </span>
@@ -451,7 +460,7 @@ export const TaskManagerApp: React.FC<AppRuntimeProps> = ({
               </div>
             ) : (
               <table className="w-full min-w-[560px] border-collapse text-left">
-                <thead className="sticky top-0 z-10 border-b border-[var(--nos-border)] bg-[rgb(var(--nos-surface-strong-rgb))] text-[10px] uppercase tracking-wider text-[var(--nos-muted)]">
+                <thead style={{ background: 'var(--nos-overlay-bg)' }} className="sticky top-0 z-10 border-b border-[var(--nos-border)] backdrop-blur-md text-[10px] uppercase tracking-wider text-[var(--nos-muted)]">
                   <tr>
                     <th className="px-4 py-2 font-semibold">Window</th>
                     <th className="px-3 py-2 font-semibold">Status</th>
@@ -476,11 +485,11 @@ export const TaskManagerApp: React.FC<AppRuntimeProps> = ({
                         : 'Background';
                     const statusColor =
                       health?.status === 'crashed'
-                        ? 'text-red-400'
+                        ? 'text-red-600 dark:text-red-400'
                         : health?.status === 'unresponsive'
-                        ? 'text-amber-400'
+                        ? 'text-amber-700 dark:text-amber-400'
                         : isFocused
-                        ? 'text-emerald-400'
+                        ? 'text-emerald-700 dark:text-emerald-400'
                         : 'text-[var(--nos-muted)]';
 
                     return (
@@ -697,6 +706,10 @@ export const TaskManagerApp: React.FC<AppRuntimeProps> = ({
             <div className="text-[var(--nos-muted)]">Probing hardware capabilities…</div>
           )}
         </div>
+      )}
+
+      {tab === 'kernel' && (
+        <KernelInspectorPanel notify={(msg, tone) => notify(msg, tone, 'taskmgr')} />
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--nos-border)] px-4 py-1.5 text-[10px] text-[var(--nos-muted)] font-mono-tabular">

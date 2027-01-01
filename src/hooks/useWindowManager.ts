@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { APP_MAP, APP_REGISTRY } from '../lib/apps';
 import { playOsSound, type SoundKind } from '../lib/sound';
 import { applyWaitingSwUpdate, subscribeSwUpdates, type SwUpdateState } from '../lib/swUpdates';
-import { runViewTransition } from '../lib/viewTransition';
 import {
   clampBoundsToWorkspace,
   clampDraggedPosition,
@@ -87,6 +86,7 @@ export function useWindowManager({
   const [longTaskStats, setLongTaskStats] = useState<{ count: number; lastMs: number }>({ count: 0, lastMs: 0 });
   const [swState, setSwState] = useState<SwUpdateState>({ updateReady: false, version: null });
   const [snapPreviewZone, setSnapPreviewZone] = useState<SnapPreviewZone>(null);
+  const [interactingWindowId, setInteractingWindowId] = useState<string | null>(null);
 
   const zCounter = useRef(Math.max(10, initialSession.maxZ));
   const windowsRef = useRef<WindowState[]>(windows);
@@ -450,25 +450,23 @@ export function useWindowManager({
       const { width: wsW, height: wsH } = workspaceSizeRef.current;
       const { list, z } = allocateZ(windowsRef.current);
       const now = Date.now();
-      runViewTransition(() => {
-        setWindows(
-          list.map((w) => {
-            if (w.id !== id) return w;
-            const registryMin = APP_MAP[w.appId].minSize;
-            if (!w.maximized) {
-              const save = w.snapped === 'none' ? { x: w.x, y: w.y, width: w.width, height: w.height } : w.restoreBounds;
-              return { ...w, maximized: true, snapped: 'none', restoreBounds: save, zIndex: z, lastFocusedAt: now };
-            }
-            const restored = w.restoreBounds
-              ? clampBoundsToWorkspace(w.restoreBounds, registryMin, wsW, wsH)
-              : clampBoundsToWorkspace({ x: w.x, y: w.y, width: w.width, height: w.height }, registryMin, wsW, wsH);
-            return { ...w, ...restored, maximized: false, snapped: 'none', zIndex: z, lastFocusedAt: now };
-          })
-        );
-        setFocusedId(id);
-      }, settings.reducedMotion);
+      setWindows(
+        list.map((w) => {
+          if (w.id !== id) return w;
+          const registryMin = APP_MAP[w.appId].minSize;
+          if (!w.maximized) {
+            const save = w.snapped === 'none' ? { x: w.x, y: w.y, width: w.width, height: w.height } : w.restoreBounds;
+            return { ...w, maximized: true, snapped: 'none', restoreBounds: save, zIndex: z, lastFocusedAt: now };
+          }
+          const restored = w.restoreBounds
+            ? clampBoundsToWorkspace(w.restoreBounds, registryMin, wsW, wsH)
+            : clampBoundsToWorkspace({ x: w.x, y: w.y, width: w.width, height: w.height }, registryMin, wsW, wsH);
+          return { ...w, ...restored, maximized: false, snapped: 'none', zIndex: z, lastFocusedAt: now };
+        })
+      );
+      setFocusedId(id);
     },
-    [allocateZ, playSound, settings.reducedMotion]
+    [allocateZ, playSound]
   );
 
   const snapWindow = useCallback(
@@ -476,21 +474,19 @@ export function useWindowManager({
       playSound('click');
       const { list, z } = allocateZ(windowsRef.current);
       const now = Date.now();
-      runViewTransition(() => {
-        setWindows(
-          list.map((w) => {
-            if (w.id !== id) return w;
-            const save =
-              !w.maximized && w.snapped === 'none'
-                ? { x: w.x, y: w.y, width: w.width, height: w.height }
-                : w.restoreBounds;
-            return { ...w, snapped: side, maximized: false, restoreBounds: save, zIndex: z, lastFocusedAt: now };
-          })
-        );
-        setFocusedId(id);
-      }, settings.reducedMotion);
+      setWindows(
+        list.map((w) => {
+          if (w.id !== id) return w;
+          const save =
+            !w.maximized && w.snapped === 'none'
+              ? { x: w.x, y: w.y, width: w.width, height: w.height }
+              : w.restoreBounds;
+          return { ...w, snapped: side, maximized: false, restoreBounds: save, zIndex: z, lastFocusedAt: now };
+        })
+      );
+      setFocusedId(id);
     },
-    [allocateZ, playSound, settings.reducedMotion]
+    [allocateZ, playSound]
   );
 
   const resetWindowBounds = useCallback(
@@ -605,48 +601,46 @@ export function useWindowManager({
     const availW = Math.max(280, wsW - pad * 2);
     const availH = Math.max(220, wsH - pad * 2);
 
-    runViewTransition(() => {
-      setWindows((prev) => {
-        const visible = prev.filter((w) => !w.minimized);
-        if (visible.length === 0) return prev;
-        const n = visible.length;
-        const placements = new Map<string, Partial<WindowState>>();
+    setWindows((prev) => {
+      const visible = prev.filter((w) => !w.minimized);
+      if (visible.length === 0) return prev;
+      const n = visible.length;
+      const placements = new Map<string, Partial<WindowState>>();
 
-        if (n === 1) {
-          placements.set(visible[0].id, { x: pad, y: pad, width: availW, height: availH, maximized: false, snapped: 'none' });
-        } else if (n === 2) {
-          const half = Math.floor((availW - pad) / 2);
-          placements.set(visible[0].id, { x: pad, y: pad, width: half, height: availH, maximized: false, snapped: 'none' });
-          placements.set(visible[1].id, { x: pad + half + pad, y: pad, width: half, height: availH, maximized: false, snapped: 'none' });
-        } else if (n === 3) {
-          const half = Math.floor((availW - pad) / 2);
-          const halfH = Math.floor((availH - pad) / 2);
-          placements.set(visible[0].id, { x: pad, y: pad, width: half, height: availH, maximized: false, snapped: 'none' });
-          placements.set(visible[1].id, { x: pad + half + pad, y: pad, width: half, height: halfH, maximized: false, snapped: 'none' });
-          placements.set(visible[2].id, { x: pad + half + pad, y: pad + halfH + pad, width: half, height: halfH, maximized: false, snapped: 'none' });
-        } else {
-          const cols = Math.ceil(Math.sqrt(n));
-          const rows = Math.ceil(n / cols);
-          const cellW = Math.floor((availW - (cols - 1) * pad) / cols);
-          const cellH = Math.floor((availH - (rows - 1) * pad) / rows);
-          visible.forEach((w, idx) => {
-            const c = idx % cols;
-            const r = Math.floor(idx / cols);
-            placements.set(w.id, {
-              x: pad + c * (cellW + pad),
-              y: pad + r * (cellH + pad),
-              width: cellW,
-              height: cellH,
-              maximized: false,
-              snapped: 'none',
-            });
+      if (n === 1) {
+        placements.set(visible[0].id, { x: pad, y: pad, width: availW, height: availH, maximized: false, snapped: 'none' });
+      } else if (n === 2) {
+        const half = Math.floor((availW - pad) / 2);
+        placements.set(visible[0].id, { x: pad, y: pad, width: half, height: availH, maximized: false, snapped: 'none' });
+        placements.set(visible[1].id, { x: pad + half + pad, y: pad, width: half, height: availH, maximized: false, snapped: 'none' });
+      } else if (n === 3) {
+        const half = Math.floor((availW - pad) / 2);
+        const halfH = Math.floor((availH - pad) / 2);
+        placements.set(visible[0].id, { x: pad, y: pad, width: half, height: availH, maximized: false, snapped: 'none' });
+        placements.set(visible[1].id, { x: pad + half + pad, y: pad, width: half, height: halfH, maximized: false, snapped: 'none' });
+        placements.set(visible[2].id, { x: pad + half + pad, y: pad + halfH + pad, width: half, height: halfH, maximized: false, snapped: 'none' });
+      } else {
+        const cols = Math.ceil(Math.sqrt(n));
+        const rows = Math.ceil(n / cols);
+        const cellW = Math.floor((availW - (cols - 1) * pad) / cols);
+        const cellH = Math.floor((availH - (rows - 1) * pad) / rows);
+        visible.forEach((w, idx) => {
+          const c = idx % cols;
+          const r = Math.floor(idx / cols);
+          placements.set(w.id, {
+            x: pad + c * (cellW + pad),
+            y: pad + r * (cellH + pad),
+            width: cellW,
+            height: cellH,
+            maximized: false,
+            snapped: 'none',
           });
-        }
-        return prev.map((w) => (placements.has(w.id) ? { ...w, ...placements.get(w.id) } : w));
-      });
-    }, settings.reducedMotion);
+        });
+      }
+      return prev.map((w) => (placements.has(w.id) ? { ...w, ...placements.get(w.id) } : w));
+    });
     onNotify('Tiled visible windows.', 'info');
-  }, [onNotify, settings.reducedMotion]);
+  }, [onNotify]);
 
   const cascadeAllWindows = useCallback(() => {
     resetAllBounds();
@@ -659,6 +653,7 @@ export function useWindowManager({
 
   const handleStartMove = useCallback((win: WindowState, clientX: number, clientY: number) => {
     const isSnappedOrMax = win.maximized || win.snapped !== 'none';
+    setInteractingWindowId(win.id);
     dragRef.current = {
       winId: win.id,
       mode: 'move',
@@ -674,6 +669,7 @@ export function useWindowManager({
 
   const handleStartResize = useCallback(
     (win: WindowState, edge: ResizeEdge, clientX: number, clientY: number) => {
+      setInteractingWindowId(win.id);
       dragRef.current = {
         winId: win.id,
         mode: 'resize',
@@ -796,6 +792,7 @@ export function useWindowManager({
       const zone = snapPreviewRef.current;
       dragRef.current = null;
       lastPointerRef.current = null;
+      setInteractingWindowId(null);
       updateSnapPreview(null);
 
       if (commitSnap && activeDrag && activeDrag.mode === 'move' && zone && layoutModeRef.current !== 'mobile') {
@@ -873,6 +870,7 @@ export function useWindowManager({
     layoutMode,
     swState,
     snapPreviewZone,
+    interactingWindowId,
     windowManagerBridge,
     openApp,
     focusWindow,

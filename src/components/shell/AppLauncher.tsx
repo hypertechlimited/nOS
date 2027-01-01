@@ -15,6 +15,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { APP_REGISTRY, type AppDefinition } from '../../lib/apps';
+import { getThemeMeta, getThemeToggleTarget, isLightTheme } from '../../lib/themes';
 import { platformHal } from '../../services/hal';
 import type {
   AppId,
@@ -83,7 +84,9 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
     setWakeLockActive(next);
   };
 
-  const isLightTheme = settings.theme === 'paper';
+  const lightTheme = isLightTheme(settings.theme);
+  const currentThemeMeta = getThemeMeta(settings.theme);
+  const toggleThemeTarget = getThemeToggleTarget(settings.theme);
 
   return (
     <div className="nos-no-print pointer-events-none fixed inset-x-0 bottom-20 z-[65] flex justify-center px-3">
@@ -266,31 +269,31 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
 
             <button
               type="button"
-              onClick={() => void onUpdateSettings({ theme: isLightTheme ? 'liquid' : 'paper' })}
-              aria-pressed={isLightTheme}
+              onClick={() => void onUpdateSettings({ theme: toggleThemeTarget })}
+              aria-pressed={lightTheme}
               className={`group relative overflow-hidden rounded-xl border p-2.5 text-left transition-all duration-200 ${
-                isLightTheme
+                lightTheme
                   ? 'border-[var(--nos-primary)]/45 bg-[var(--nos-primary)]/14 shadow-[0_0_20px_rgba(var(--nos-glow-rgb),0.18)]'
                   : 'border-[var(--nos-border)] bg-white/[0.03] hover:bg-white/[0.07]'
               }`}
             >
               <div className="flex items-center justify-between">
-                {isLightTheme ? (
+                {lightTheme ? (
                   <Sun className="h-4 w-4 text-[var(--nos-primary)] transition-transform duration-200 group-hover:rotate-45" />
                 ) : (
                   <Moon className="h-4 w-4 text-[var(--nos-primary)] transition-transform duration-200 group-hover:-rotate-12" />
                 )}
                 <span
                   className={`inline-flex h-3.5 w-6 items-center rounded-md p-0.5 transition-colors duration-200 ${
-                    isLightTheme ? 'bg-[var(--nos-primary)] justify-end' : 'bg-white/15 justify-start'
+                    lightTheme ? 'bg-[var(--nos-primary)] justify-end' : 'bg-white/15 justify-start'
                   }`}
                 >
                   <span className="h-2.5 w-2.5 rounded-sm bg-white shadow" />
                 </span>
               </div>
-              <div className="mt-2 text-[11px] font-semibold">{isLightTheme ? 'Paper' : 'Liquid'}</div>
+              <div className="mt-2 text-[11px] font-semibold">{currentThemeMeta.shortName}</div>
               <div className="text-[10px] text-[var(--nos-muted)]">
-                {isLightTheme ? 'Light Mode' : 'Dark Glass'}
+                {lightTheme ? 'Light Canvas' : 'Dark Canvas'}
               </div>
             </button>
 

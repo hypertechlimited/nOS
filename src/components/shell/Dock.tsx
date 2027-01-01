@@ -1,5 +1,5 @@
-import React, { useCallback, useRef, useState } from 'react';
-import { Grid } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Grid, LayoutGrid, Trash2 } from 'lucide-react';
 import { APP_MAP } from '../../lib/apps';
 import { formatBadgeCount } from '../../lib/notifications';
 import { computeDockWaveTransform } from '../../lib/physics';
@@ -15,7 +15,12 @@ interface DockProps {
   isMobile: boolean;
   settings: UserSettings;
   dockMenu: AppMenuTarget | null;
+  trashCount?: number;
+  bounceAppId?: AppId | null;
   onToggleLauncher: () => void;
+  onOpenWidgets?: () => void;
+  onOpenTrash?: () => void;
+  onDropToTrash?: (path: string) => void;
   onOpenApp: (appId: AppId, args?: WindowLaunchArgs, opts?: { forceNewWindow?: boolean }) => void;
   onSetDockMenu: (menu: AppMenuTarget | null) => void;
   onCloseAllOfApp: (appId: AppId) => void;
@@ -25,7 +30,7 @@ interface DockProps {
 
 const DESKTOP_BASE_PX = 40;
 const DESKTOP_GAP_PX = 6;
-const DESKTOP_MAX_SCALE = 1.32;
+const DESKTOP_MAX_SCALE = 1.3;
 const DESKTOP_WAVE_RADIUS_PX = 128;
 
 export const Dock: React.FC<DockProps> = ({
@@ -36,7 +41,12 @@ export const Dock: React.FC<DockProps> = ({
   isMobile,
   settings,
   dockMenu,
+  trashCount = 0,
+  bounceAppId = null,
   onToggleLauncher,
+  onOpenWidgets,
+  onOpenTrash,
+  onDropToTrash,
   onOpenApp,
   onSetDockMenu,
   onCloseAllOfApp,
@@ -45,14 +55,29 @@ export const Dock: React.FC<DockProps> = ({
 }) => {
   const [pointerX, setPointerX] = useState<number | null>(null);
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+  const [localBounce, setLocalBounce] = useState<string | null>(null);
+  const [trashDragOver, setTrashDragOver] = useState(false);
   const navRef = useRef<HTMLElement | null>(null);
   const restingCentersRef = useRef<Record<string, number>>({});
-  const waveEnabled = !isMobile && !settings.reducedMotion;
+  const iconsAnimated = settings.animateIcons !== false && !settings.reducedMotion;
+  const waveEnabled = !isMobile && iconsAnimated;
 
-  /**
-   * Snapshot resting (un-magnified) horizontal icon centers when the pointer enters
-   * so neighboring icons part smoothly without feedback jitter.
-   */
+  useEffect(() => {
+    if (!bounceAppId || !iconsAnimated) return;
+    setLocalBounce(bounceAppId);
+    const t = window.setTimeout(() => setLocalBounce((cur) => (cur === bounceAppId ? null : cur)), 650);
+    return () => window.clearTimeout(t);
+  }, [bounceAppId, iconsAnimated]);
+
+  const triggerBounce = (key: string) => {
+    if (!iconsAnimated) return;
+    setLocalBounce(null);
+    window.requestAnimationFrame(() => {
+      setLocalBounce(key);
+      window.setTimeout(() => setLocalBounce((cur) => (cur === key ? null : cur)), 650);
+    });
+  };
+
   const captureRestingCenters = useCallback(() => {
     const nav = navRef.current;
     if (!nav) return;
@@ -91,6 +116,9 @@ export const Dock: React.FC<DockProps> = ({
       : 'transition-[width,height,margin-bottom,background-color,transform] duration-[var(--nos-spring-ms)] ease-[var(--nos-ease)] active:scale-95';
 
   const launcherWave = getWaveMetrics('__launcher__');
+  const widgetsWave = getWaveMetrics('__widgets__');
+  const trashWave = getWaveMetrics('__trash__');
+  const showTrash = settings.showDockTrash !== false;
 
   return (
     <>
@@ -127,14 +155,20 @@ export const Dock: React.FC<DockProps> = ({
             setHoveredKey(null);
             restingCentersRef.current = {};
           }}
-          style={{ gap: `${DESKTOP_GAP_PX}px` }}
-          className="nos-glass-strong pointer-events-auto flex max-w-full items-end overflow-x-auto rounded-2xl px-2.5 py-1.5 shadow-2xl md:h-[54px] md:overflow-visible"
+          style={{
+            gap: `${DESKTOP_GAP_PX}px`,
+            boxShadow: 'var(--nos-shadow-focused)',
+          }}
+          className="nos-glass-strong pointer-events-auto flex max-w-full items-end overflow-x-auto rounded-2xl px-2.5 py-1.5 md:h-[56px] md:overflow-visible"
           aria-label="Application Dock"
         >
           <button
             data-dock-key="__launcher__"
             type="button"
-            onClick={onToggleLauncher}
+            onClick={() => {
+              triggerBounce('__launcher__');
+              onToggleLauncher();
+            }}
             onPointerEnter={() => setHoveredKey('__launcher__')}
             style={
               waveEnabled
@@ -145,13 +179,13 @@ export const Dock: React.FC<DockProps> = ({
                   }
                 : undefined
             }
-            className={`group relative flex shrink-0 items-center justify-center rounded-xl hover:bg-white/12 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nos-primary)]/70 ${transitionCls} ${
-              isMobile ? 'h-11 w-11' : 'h-10 w-10'
-            }`}
+            className={`group relative flex shrink-0 items-center justify-center rounded-xl hover:bg-[var(--nos-fill-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nos-primary)]/70 ${transitionCls} ${
+              localBounce === '__launcher__' ? 'nos-icon-bounce' : ''
+            } ${isMobile ? 'h-11 w-11' : 'h-10 w-10'}`}
             title="Applications Menu"
           >
             {!isMobile && hoveredKey === '__launcher__' && (
-              <span className="nos-glass-strong pointer-events-none absolute -top-9 whitespace-nowrap rounded-lg px-2 py-1 text-[10px] font-medium text-[var(--nos-text)] shadow-lg">
+              <span className="nos-glass-strong pointer-events-none absolute -top-9 whitespace-nowrap rounded-lg px-2 py-1 text-[10px] font-medium text-[var(--nos-text)] shadow-sm">
                 Applications
               </span>
             )}
@@ -183,29 +217,33 @@ export const Dock: React.FC<DockProps> = ({
                 key={appId}
                 data-dock-key={appId}
                 type="button"
-                onClick={() => onOpenApp(appId)}
+                onClick={() => {
+                  triggerBounce(appId);
+                  onOpenApp(appId);
+                }}
                 onPointerEnter={() => setHoveredKey(appId)}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
                   onSetDockMenu({ appId, x: e.clientX, y: e.clientY });
                 }}
-                style={
-                  waveEnabled
+                style={{
+                  ...(waveEnabled
                     ? {
                         width: `${wave.sizePx}px`,
                         height: `${wave.sizePx}px`,
                         marginBottom: `${wave.liftPx}px`,
                       }
-                    : undefined
-                }
-                className={`group relative flex shrink-0 items-center justify-center rounded-xl hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nos-primary)]/70 ${transitionCls} ${
-                  isMobile ? 'h-11 w-11' : 'h-10 w-10'
-                } ${isFocused ? 'bg-white/14' : ''}`}
+                    : undefined),
+                  background: isFocused ? 'var(--nos-fill-active)' : undefined,
+                }}
+                className={`group relative flex shrink-0 items-center justify-center rounded-xl hover:bg-[var(--nos-fill-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nos-primary)]/70 ${transitionCls} ${
+                  localBounce === appId ? 'nos-icon-bounce' : ''
+                } ${isMobile ? 'h-11 w-11' : 'h-10 w-10'}`}
                 title={`${def.name}${unreadCount > 0 ? ` (${unreadCount} unread)` : ''} (Right-click for options)`}
               >
                 {!isMobile && hoveredKey === appId && (
-                  <span className="nos-glass-strong pointer-events-none absolute -top-9 whitespace-nowrap rounded-lg px-2 py-1 text-[10px] font-medium text-[var(--nos-text)] shadow-lg">
+                  <span className="nos-glass-strong pointer-events-none absolute -top-9 whitespace-nowrap rounded-lg px-2 py-1 text-[10px] font-medium text-[var(--nos-text)] shadow-sm">
                     {def.name}
                   </span>
                 )}
@@ -216,7 +254,7 @@ export const Dock: React.FC<DockProps> = ({
                 />
                 {unreadCount > 0 && (
                   <span
-                    className="font-mono-tabular absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full border border-[#070b14] bg-red-500 px-1 text-[9px] font-bold leading-none text-white shadow"
+                    className="font-mono-tabular absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold leading-none text-white shadow-sm ring-2 ring-[var(--nos-bg)]"
                     aria-label={`${unreadCount} unread notifications`}
                   >
                     {formatBadgeCount(unreadCount)}
@@ -225,13 +263,122 @@ export const Dock: React.FC<DockProps> = ({
                 {runCount > 0 && (
                   <span
                     className={`absolute -bottom-1 h-1 rounded-full bg-[var(--nos-primary)] transition-[width,opacity] duration-[var(--nos-spring-ms)] ease-[var(--nos-ease)] ${
-                      runCount > 1 ? 'w-4 opacity-100' : isFocused ? 'w-3 opacity-100' : 'w-2 opacity-80'
+                      runCount > 1 ? 'w-4 opacity-100' : isFocused ? 'w-3 opacity-100' : 'w-2 opacity-75'
                     }`}
                   />
                 )}
               </button>
             );
           })}
+
+          {(!isMobile || showTrash) && (onOpenWidgets || showTrash) && (
+            <div className="mx-0.5 mb-2 h-6 w-px shrink-0 bg-[var(--nos-border)]" />
+          )}
+
+          {!isMobile && onOpenWidgets && (
+            <button
+              data-dock-key="__widgets__"
+              type="button"
+              onClick={() => {
+                triggerBounce('__widgets__');
+                onOpenWidgets();
+              }}
+              onPointerEnter={() => setHoveredKey('__widgets__')}
+              style={
+                waveEnabled
+                  ? {
+                      width: `${widgetsWave.sizePx}px`,
+                      height: `${widgetsWave.sizePx}px`,
+                      marginBottom: `${widgetsWave.liftPx}px`,
+                    }
+                  : undefined
+              }
+              className={`group relative flex shrink-0 items-center justify-center rounded-xl hover:bg-[var(--nos-fill-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nos-primary)]/70 ${transitionCls} ${
+                localBounce === '__widgets__' ? 'nos-icon-bounce' : ''
+              } h-10 w-10`}
+              title="Desktop Widgets"
+              aria-label="Open Desktop Widgets"
+            >
+              {hoveredKey === '__widgets__' && (
+                <span className="nos-glass-strong pointer-events-none absolute -top-9 whitespace-nowrap rounded-lg px-2 py-1 text-[10px] font-medium text-[var(--nos-text)] shadow-sm">
+                  Widgets
+                </span>
+              )}
+              <span
+                style={{ background: 'var(--nos-fill-active)', borderColor: 'var(--nos-border)' }}
+                className="flex h-8 w-8 items-center justify-center rounded-[10px] border text-[var(--nos-primary)]"
+              >
+                <LayoutGrid className="h-4 w-4" />
+              </span>
+            </button>
+          )}
+
+          {showTrash && (
+            <button
+              data-dock-key="__trash__"
+              type="button"
+              onClick={() => {
+                triggerBounce('__trash__');
+                onOpenTrash?.();
+              }}
+              onPointerEnter={() => setHoveredKey('__trash__')}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setTrashDragOver(true);
+              }}
+              onDragLeave={() => setTrashDragOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setTrashDragOver(false);
+                const droppedPath = e.dataTransfer.getData('text/nos-vfs-path') || e.dataTransfer.getData('text/plain');
+                if (droppedPath && (droppedPath.startsWith('home:/') || droppedPath.startsWith('opfs:/'))) {
+                  triggerBounce('__trash__');
+                  onDropToTrash?.(droppedPath);
+                }
+              }}
+              style={
+                waveEnabled
+                  ? {
+                      width: `${trashWave.sizePx}px`,
+                      height: `${trashWave.sizePx}px`,
+                      marginBottom: `${trashWave.liftPx}px`,
+                    }
+                  : undefined
+              }
+              className={`group relative flex shrink-0 items-center justify-center rounded-xl hover:bg-[var(--nos-fill-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nos-primary)]/70 ${transitionCls} ${
+                localBounce === '__trash__' ? 'nos-icon-bounce' : ''
+              } ${trashDragOver ? 'nos-trash-dragover ring-2 ring-[var(--nos-danger)]/60' : ''} ${
+                isMobile ? 'h-11 w-11' : 'h-10 w-10'
+              }`}
+              title={trashCount > 0 ? `Trash (${trashCount} item${trashCount === 1 ? '' : 's'})` : 'Trash (Empty)'}
+              aria-label={`Trash, ${trashCount} items`}
+            >
+              {!isMobile && hoveredKey === '__trash__' && (
+                <span className="nos-glass-strong pointer-events-none absolute -top-9 whitespace-nowrap rounded-lg px-2 py-1 text-[10px] font-medium text-[var(--nos-text)] shadow-sm">
+                  Trash{trashCount > 0 ? ` (${trashCount})` : ''}
+                </span>
+              )}
+              <span
+                style={{
+                  background: trashCount > 0
+                    ? 'color-mix(in srgb, var(--nos-danger) 16%, var(--nos-fill))'
+                    : 'var(--nos-fill-active)',
+                  borderColor: trashDragOver ? 'var(--nos-danger)' : 'var(--nos-border)',
+                  color: trashCount > 0 ? 'var(--nos-text-danger)' : 'var(--nos-muted)',
+                }}
+                className="flex h-8 w-8 items-center justify-center rounded-[10px] border transition-colors"
+              >
+                <Trash2 className="h-4 w-4" />
+              </span>
+              {trashCount > 0 && (
+                <span
+                  className="font-mono-tabular absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--nos-danger)] px-1 text-[9px] font-bold leading-none text-white shadow-sm ring-2 ring-[var(--nos-bg)]"
+                >
+                  {formatBadgeCount(trashCount)}
+                </span>
+              )}
+            </button>
+          )}
         </nav>
       </div>
     </>

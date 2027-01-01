@@ -35,6 +35,54 @@ function nosServiceWorkerPlugin(basePath: string): Plugin {
         fs.copyFileSync(indexHtmlPath, path.join(distDir, '404.html'));
       }
 
+      // Rewrite manifest.webmanifest paths when deployed under a subpath (e.g. GitHub Pages)
+      const manifestPath = path.join(distDir, 'manifest.webmanifest');
+      if (normalizedBase !== '/' && fs.existsSync(manifestPath)) {
+        try {
+          const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, any>;
+          const rewrite = (p: unknown) =>
+            typeof p === 'string' && p.startsWith('/') && !p.startsWith(normalizedBase)
+              ? joinBase(p)
+              : p;
+          manifest.id = normalizedBase;
+          manifest.start_url = normalizedBase;
+          manifest.scope = normalizedBase;
+          if (Array.isArray(manifest.icons)) {
+            manifest.icons = manifest.icons.map((ic: Record<string, unknown>) => ({
+              ...ic,
+              src: rewrite(ic.src),
+            }));
+          }
+          if (Array.isArray(manifest.shortcuts)) {
+            manifest.shortcuts = manifest.shortcuts.map((sc: Record<string, any>) => ({
+              ...sc,
+              url: rewrite(sc.url),
+              icons: Array.isArray(sc.icons)
+                ? sc.icons.map((ic: Record<string, unknown>) => ({ ...ic, src: rewrite(ic.src) }))
+                : sc.icons,
+            }));
+          }
+          if (manifest.share_target?.action) {
+            manifest.share_target.action = rewrite(manifest.share_target.action);
+          }
+          if (Array.isArray(manifest.file_handlers)) {
+            manifest.file_handlers = manifest.file_handlers.map((fh: Record<string, unknown>) => ({
+              ...fh,
+              action: rewrite(fh.action),
+            }));
+          }
+          if (Array.isArray(manifest.protocol_handlers)) {
+            manifest.protocol_handlers = manifest.protocol_handlers.map((ph: Record<string, unknown>) => ({
+              ...ph,
+              url: rewrite(ph.url),
+            }));
+          }
+          fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
+        } catch {
+          // leave original manifest intact if parsing fails
+        }
+      }
+
       const assets: string[] = [
         normalizedBase,
         joinBase('/index.html'),
