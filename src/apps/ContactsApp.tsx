@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { vfsReadJson, vfsWriteText } from '../lib/vfs';
 import { OsCheckbox } from '../components/ui/ExpressiveControls';
+import { OsConfirmDialog, type OsConfirmConfig } from '../components/OsDialog';
 import type { AppRuntimeProps } from '../types/os';
 
 export interface ContactRecord {
@@ -94,6 +95,7 @@ export const ContactsApp: React.FC<AppRuntimeProps> = ({ openApp, notify, playSo
   const [query, setQuery] = useState('');
   const [groupFilter, setGroupFilter] = useState<(typeof GROUPS)[number]>('All');
   const [editing, setEditing] = useState<ContactRecord | null>(null);
+  const [confirmConfig, setConfirmConfig] = useState<OsConfirmConfig | null>(null);
   const vcfInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadContacts = useCallback(async () => {
@@ -195,12 +197,22 @@ export const ContactsApp: React.FC<AppRuntimeProps> = ({ openApp, notify, playSo
     notify(`Saved ${clean.name}.`, 'success', 'contacts');
   };
 
-  const handleDelete = async (id: string) => {
-    const next = contacts.filter((c) => c.id !== id);
-    await persist(next);
-    if (selectedId === id) setSelectedId(next[0]?.id || null);
-    if (editing?.id === id) setEditing(null);
-    playSound('trash');
+  const handleDelete = (id: string) => {
+    const target = contacts.find((c) => c.id === id);
+    setConfirmConfig({
+      title: `Delete "${target?.name || 'contact'}"?`,
+      description: 'This contact will be permanently removed from your directory. This cannot be undone.',
+      confirmLabel: 'Delete Contact',
+      danger: true,
+      onConfirm: async () => {
+        const next = contacts.filter((c) => c.id !== id);
+        await persist(next);
+        if (selectedId === id) setSelectedId(next[0]?.id || null);
+        if (editing?.id === id) setEditing(null);
+        playSound('trash');
+        notify(`Deleted "${target?.name || 'contact'}".`, 'info', 'contacts');
+      },
+    });
   };
 
   const handleExportVcf = () => {
@@ -479,7 +491,7 @@ export const ContactsApp: React.FC<AppRuntimeProps> = ({ openApp, notify, playSo
                 )}
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {selected.email && (
                   <button
                     type="button"
@@ -494,9 +506,10 @@ export const ContactsApp: React.FC<AppRuntimeProps> = ({ openApp, notify, playSo
                 </button>
                 <button
                   type="button"
-                  onClick={() => void handleDelete(selected.id)}
-                  className="nos-btn nos-btn-danger py-1.5 px-2 text-xs"
+                  onClick={() => handleDelete(selected.id)}
+                  className="nos-btn nos-btn-danger min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 justify-center py-1.5 px-2.5 sm:px-2 text-xs"
                   title="Delete contact"
+                  aria-label="Delete contact"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -560,6 +573,7 @@ export const ContactsApp: React.FC<AppRuntimeProps> = ({ openApp, notify, playSo
           </div>
         )}
       </div>
+      <OsConfirmDialog config={confirmConfig} onClose={() => setConfirmConfig(null)} />
     </div>
   );
 };

@@ -24,6 +24,7 @@ import {
 } from '../lib/bsDate';
 import { vfsReadJson, vfsWriteText } from '../lib/vfs';
 import { timerService } from '../services/timerService';
+import { OsConfirmDialog, type OsConfirmConfig } from '../components/OsDialog';
 import { DEFAULT_LOCALE, type AppRuntimeProps } from '../types/os';
 
 type EventCategory = 'work' | 'personal' | 'reminder';
@@ -89,6 +90,7 @@ export const CalendarApp: React.FC<AppRuntimeProps> = ({ settings, notify, playS
   const [newNotes, setNewNotes] = useState('');
   const [newCategory, setNewCategory] = useState<EventCategory>('work');
   const [agendaSearch, setAgendaSearch] = useState('');
+  const [confirmConfig, setConfirmConfig] = useState<OsConfirmConfig | null>(null);
 
   // Converter pane toggle
   const [converterOpen, setConverterOpen] = useState(false);
@@ -307,8 +309,18 @@ export const CalendarApp: React.FC<AppRuntimeProps> = ({ settings, notify, playS
     notify(`Exported ${events.length} event(s) to .ics file.`, 'success', 'calendar');
   };
 
-  const handleRemoveEvent = async (id: string) => {
-    await persistEvents(events.filter((ev) => ev.id !== id));
+  const handleRemoveEvent = (id: string) => {
+    const target = events.find((ev) => ev.id === id);
+    setConfirmConfig({
+      title: `Delete "${target?.title || 'event'}"?`,
+      description: 'This calendar event will be permanently removed. This cannot be undone.',
+      confirmLabel: 'Delete Event',
+      danger: true,
+      onConfirm: async () => {
+        await persistEvents(events.filter((ev) => ev.id !== id));
+        notify(`Deleted "${target?.title || 'event'}".`, 'info', 'calendar');
+      },
+    });
   };
 
   const convAdResult = useMemo(() => {
@@ -367,7 +379,7 @@ export const CalendarApp: React.FC<AppRuntimeProps> = ({ settings, notify, playS
             <button type="button" onClick={() => stepMonth(-1)} className="nos-btn p-1.5" aria-label="Previous month">
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
-            <div className="min-w-[160px] text-center">
+            <div className="min-w-[120px] sm:min-w-[160px] text-center">
               <div className="text-sm font-semibold">
                 {mode === 'ad'
                   ? `${AD_MONTHS[adCursor.month - 1]} ${adCursor.year}`
@@ -699,8 +711,8 @@ export const CalendarApp: React.FC<AppRuntimeProps> = ({ settings, notify, playS
                     )}
                     <button
                       type="button"
-                      onClick={() => void handleRemoveEvent(ev.id)}
-                      className="rounded p-1 text-[var(--nos-muted)] hover:bg-red-500/15 hover:text-[var(--nos-text-danger)]"
+                      onClick={() => handleRemoveEvent(ev.id)}
+                      className="rounded p-2 sm:p-1 text-[var(--nos-muted)] hover:bg-red-500/15 hover:text-[var(--nos-text-danger)]"
                       aria-label="Delete event"
                     >
                       <Trash2 className="h-3 w-3" />
@@ -713,6 +725,7 @@ export const CalendarApp: React.FC<AppRuntimeProps> = ({ settings, notify, playS
           )}
         </div>
       </aside>
+      <OsConfirmDialog config={confirmConfig} onClose={() => setConfirmConfig(null)} />
     </div>
   );
 };
