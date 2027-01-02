@@ -7,6 +7,7 @@ export XDG_SESSION_TYPE="wayland"
 export MOZ_ENABLE_WAYLAND=1
 export QT_QPA_PLATFORM="wayland;xcb"
 export GDK_BACKEND="wayland,x11"
+export NOS_HALD_SOCKET="${XDG_RUNTIME_DIR:-/tmp}/nos-hald.sock"
 
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/nos/labwc"
 mkdir -p "$CONFIG_DIR"
@@ -15,9 +16,18 @@ if [ -d /usr/share/nos/labwc ] && [ ! -f "$CONFIG_DIR/rc.xml" ]; then
   cp -r /usr/share/nos/labwc/. "$CONFIG_DIR/"
 fi
 
-# Start the local HAL daemon if installed
+HALD_PID=""
+cleanup() {
+  if [ -n "$HALD_PID" ]; then
+    kill "$HALD_PID" >/dev/null 2>&1 || true
+  fi
+}
+trap cleanup EXIT INT TERM
+
+# Start the C11 HAL & PTY daemon on 0600 Unix socket if installed
 if command -v nos-hald >/dev/null 2>&1; then
-  nos-hald &
+  nos-hald --socket "$NOS_HALD_SOCKET" &
+  HALD_PID=$!
 fi
 
-exec labwc -C "$CONFIG_DIR"
+labwc -C "$CONFIG_DIR"

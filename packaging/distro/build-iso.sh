@@ -6,8 +6,9 @@ set -euo pipefail
 
 ARCH="${NOS_ARCH:-amd64}"
 DISTRO_SUITE="${NOS_DEBIAN_SUITE:-bookworm}"
-WORK_DIR="${NOS_ISO_WORK_DIR:-$(pwd)/build/iso-${ARCH}}"
-OUT_DIR="${NOS_ISO_OUT_DIR:-$(pwd)/build/out}"
+REPO_ROOT="$(pwd)"
+WORK_DIR="${NOS_ISO_WORK_DIR:-${REPO_ROOT}/build/iso-${ARCH}}"
+OUT_DIR="${NOS_ISO_OUT_DIR:-${REPO_ROOT}/build/out}"
 
 mkdir -p "$WORK_DIR" "$OUT_DIR"
 
@@ -23,6 +24,11 @@ if ! command -v lb >/dev/null 2>&1; then
   exit 1
 fi
 
+# Build static-friendly C11 HAL & PTY daemon before staging chroot overlay
+if [ -d "${REPO_ROOT}/native/nos-hald" ]; then
+  make -C "${REPO_ROOT}/native/nos-hald" clean all test
+fi
+
 cd "$WORK_DIR"
 
 lb config \
@@ -35,7 +41,19 @@ lb config \
   --iso-publisher "hypertechlimited" \
   --iso-volume "NOS_${ARCH^^}"
 
-mkdir -p config/package-lists
+mkdir -p config/package-lists \
+  config/includes.chroot/usr/bin \
+  config/includes.chroot/usr/share/wayland-sessions \
+  config/includes.chroot/usr/share/nos/labwc \
+  config/includes.chroot/opt/nos
+
+# Stage C11 HAL daemon & Wayland session files into ISO chroot
+install -m 0755 "${REPO_ROOT}/native/nos-hald/nos-hald" config/includes.chroot/usr/bin/nos-hald
+install -m 0755 "${REPO_ROOT}/packaging/linux-session/bin/nos-session" config/includes.chroot/usr/bin/nos-session
+install -m 0644 "${REPO_ROOT}/packaging/linux-session/nos-session.desktop" config/includes.chroot/usr/share/wayland-sessions/nos-session.desktop
+install -m 0644 "${REPO_ROOT}/packaging/linux-session/labwc/rc.xml" config/includes.chroot/usr/share/nos/labwc/rc.xml
+install -m 0755 "${REPO_ROOT}/packaging/linux-session/labwc/autostart" config/includes.chroot/usr/share/nos/labwc/autostart
+
 cat <<'EOF' > config/package-lists/nos.list.chroot
 labwc
 wayland-protocols
@@ -52,8 +70,9 @@ libgtk-3-0
 flatpak
 calamares
 fonts-noto-core
+nodejs
 curl
 ca-certificates
 EOF
 
-echo "Blueprint configured in ${WORK_DIR}. Run 'sudo lb build' on a privileged runner to emit ISO."
+echo "Blueprint configured in ${WORK_DIR} with C11 nos-hald + Wayland session staged. Run 'sudo lb build' on a privileged runner to emit ISO."

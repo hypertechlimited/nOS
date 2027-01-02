@@ -31,8 +31,12 @@ import { BootableReadinessPanel } from './BootableReadinessPanel';
 import type {
   AppRuntimeProps,
   HalCapabilitiesSnapshot,
+  NativeDaemonStatus,
+  NativeHalHardwareProbe,
+  NativeHostProcess,
   NativeServiceDescriptor,
   ServerMetricsResponse,
+  SqliteStorageStatus,
   WindowState,
 } from '../types/os';
 
@@ -117,14 +121,38 @@ export const TaskManagerApp: React.FC<AppRuntimeProps> = ({
   const [services, setServices] = useState<NativeServiceDescriptor[]>(() => nativeKernel.getServices());
   const [halSnap, setHalSnap] = useState<HalCapabilitiesSnapshot | null>(null);
   const [halLoading, setHalLoading] = useState(false);
+  const [procScope, setProcScope] = useState<'windows' | 'native'>('windows');
+  const [daemonStatus, setDaemonStatus] = useState<NativeDaemonStatus | null>(null);
+  const [hostProcs, setHostProcs] = useState<NativeHostProcess[]>([]);
+  const [hostProcsError, setHostProcsError] = useState<string | null>(null);
+  const [nativeHal, setNativeHal] = useState<NativeHalHardwareProbe | null>(null);
+  const [sqliteStatus, setSqliteStatus] = useState<SqliteStorageStatus | null>(null);
 
   const probeHal = useCallback(async () => {
     setHalLoading(true);
     try {
-      const snap = await platformHal.probeCapabilities();
+      const [snap, daemon, hw, storage] = await Promise.all([
+        platformHal.probeCapabilities(),
+        platformHal.native.getDaemonStatus().catch(() => null),
+        platformHal.native.probeHardware().catch(() => null),
+        apiFetch<SqliteStorageStatus>('/api/storage/status').catch(() => null),
+      ]);
       setHalSnap(snap);
+      if (daemon) setDaemonStatus(daemon);
+      setNativeHal(hw);
+      setSqliteStatus(storage);
     } finally {
       setHalLoading(false);
+    }
+  }, []);
+
+  const refreshHostProcs = useCallback(async () => {
+    try {
+      const list = await platformHal.native.listHostProcesses();
+      setHostProcs(list);
+      setHostProcsError(null);
+    } catch (err) {
+      setHostProcsError(err instanceof Error ? err.message : 'Host process list unavailable.');
     }
   }, []);
 
@@ -135,9 +163,16 @@ export const TaskManagerApp: React.FC<AppRuntimeProps> = ({
 
   useEffect(() => {
     if (tab === 'hal' && !halSnap) {
-      probeHal();
+      void probeHal();
     }
   }, [tab, halSnap, probeHal]);
+
+  useEffect(() => {
+    if (tab !== 'processes' || procScope !== 'native') return;
+    void refreshHostProcs();
+    const timer = window.setInterval(() => void refreshHostProcs(), 2500);
+    return () => window.clearInterval(timer);
+  }, [tab, procScope, refreshHostProcs]);
 
   useEffect(() => {
     let active = true;
@@ -483,42 +518,155 @@ export const TaskManagerApp: React.FC<AppRuntimeProps> = ({
           )}
 
           <div className="flex flex-wrap items-center gap-2 border-b border-[var(--nos-border)] px-4 py-2">
+            <div className="flex items-center gap-1 rounded-xl border border-[var(--nos-border)] bg-black/15 p-0.5">
+              <button
+                type="button"
+                onClick={() => setProcScope('windows')}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                  procScope === 'windows'
+                    ? 'bg-[var(--nos-primary)]/25 text-[var(--nos-text)]'
+                    : 'text-[var(--nos-muted)] hover:text-[var(--nos-text)]'
+                }`}
+              >
+                nOS Windows ({wm.windows.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setProcScope('native')}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                  procScope === 'native'
+                    ? 'bg-[var(--nos-primary)]/25 text-[var(--nos-text)]'
+                    : 'text-[var(--nos-muted)] hover:text-[var(--nos-text)]'
+                }`}
+              >
+                Host /proc (C11)
+              </button>
+            </div>
             <div className="relative flex-1 min-w-[180px]">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--nos-muted)]" />
               <input
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Filter windows by title or app ID..."
+                placeholder={procScope === 'native' ? 'Filter host processes by name or PID...' : 'Filter windows by title or app ID...'}
                 className="nos-input py-1.5 pl-8 text-xs"
               />
             </div>
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
-              aria-label="Filter process status"
-              className="nos-input w-auto py-1.5 text-xs"
-            >
-              <option value="all">Status: All</option>
-              <option value="active">Status: Active</option>
-              <option value="minimized">Status: Minimized</option>
-              <option value="errors">Status: Errors ({crashedCount})</option>
-            </select>
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as SortKey)}
-              aria-label="Sort processes"
-              className="nos-input w-auto py-1.5 text-xs"
-            >
-              <option value="zIndex">Sort: Stack Order</option>
-              <option value="title">Sort: Title</option>
-              <option value="uptime">Sort: Uptime</option>
-              <option value="status">Sort: Health Status</option>
-            </select>
+            {procScope === 'windows' ? (
+              <>
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+                  aria-label="Filter process status"
+                  className="nos-input w-auto py-1.5 text-xs"
+                >
+                  <option value="all">Status: All</option>
+                  <option value="active">Status: Active</option>
+                  <option value="minimized">Status: Minimized</option>
+                  <option value="errors">Status: Errors ({crashedCount})</option>
+                </select>
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as SortKey)}
+                  aria-label="Sort processes"
+                  className="nos-input w-auto py-1.5 text-xs"
+                >
+                  <option value="zIndex">Sort: Stack Order</option>
+                  <option value="title">Sort: Title</option>
+                  <option value="uptime">Sort: Uptime</option>
+                  <option value="status">Sort: Health Status</option>
+                </select>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void refreshHostProcs()}
+                className="nos-btn py-1.5 px-2.5 text-[11px]"
+              >
+                <RefreshCw className="h-3.5 w-3.5" /> Refresh /proc
+              </button>
+            )}
           </div>
 
           <div className="min-h-0 flex-1 overflow-auto">
-            {rows.length === 0 ? (
+            {procScope === 'native' ? (
+              hostProcsError ? (
+                <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-xs text-[var(--nos-muted)]">
+                  <p>{hostProcsError}</p>
+                  <button type="button" onClick={() => void refreshHostProcs()} className="nos-btn text-xs">
+                    Retry nos-hald
+                  </button>
+                </div>
+              ) : (
+                <table className="w-full min-w-[560px] border-collapse text-left">
+                  <thead style={{ background: 'var(--nos-overlay-bg)' }} className="sticky top-0 z-10 border-b border-[var(--nos-border)] backdrop-blur-md text-[10px] uppercase tracking-wider text-[var(--nos-muted)]">
+                    <tr>
+                      <th className="px-4 py-2 font-semibold">PID / Command</th>
+                      <th className="px-3 py-2 font-semibold">State</th>
+                      <th className="px-3 py-2 text-right font-semibold">Nice</th>
+                      <th className="px-3 py-2 text-right font-semibold">RSS</th>
+                      <th className="px-4 py-2 text-right font-semibold">Signals</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--nos-border)]">
+                    {hostProcs
+                      .filter((p) => {
+                        const q = query.trim().toLowerCase();
+                        return !q || p.name.toLowerCase().includes(q) || String(p.pid).includes(q);
+                      })
+                      .map((proc) => (
+                        <tr key={proc.pid} className="hover:bg-white/[0.04]">
+                          <td className="px-4 py-2 font-mono-tabular">
+                            <div className="font-medium text-[var(--nos-text)]">{proc.name}</div>
+                            <div className="text-[10px] text-[var(--nos-muted)]">
+                              PID {proc.pid} · PPID {proc.ppid} · UID {proc.uid}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2 font-mono-tabular text-[11px]">{proc.state}</td>
+                          <td className="px-3 py-2 text-right font-mono-tabular text-[11px]">{proc.nice}</td>
+                          <td className="px-3 py-2 text-right font-mono-tabular text-[11px]">{formatBytes(proc.rss_bytes)}</td>
+                          <td className="px-4 py-2 text-right">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void platformHal.native
+                                    .signalHostProcess(proc.pid, proc.state === 'T' ? 'SIGCONT' : 'SIGSTOP')
+                                    .then(() => {
+                                      notify(`Sent ${proc.state === 'T' ? 'SIGCONT' : 'SIGSTOP'} to PID ${proc.pid}.`, 'info');
+                                      void refreshHostProcs();
+                                    })
+                                    .catch((e) => notify(e instanceof Error ? e.message : 'Signal failed.', 'error'))
+                                }
+                                className="rounded-lg px-2 py-1 text-[10px] text-[var(--nos-muted)] hover:bg-white/10 hover:text-[var(--nos-text)]"
+                                title={proc.state === 'T' ? 'Resume (SIGCONT)' : 'Pause (SIGSTOP)'}
+                              >
+                                {proc.state === 'T' ? 'CONT' : 'STOP'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void platformHal.native
+                                    .signalHostProcess(proc.pid, 'SIGTERM')
+                                    .then(() => {
+                                      notify(`Sent SIGTERM to PID ${proc.pid}.`, 'warning');
+                                      void refreshHostProcs();
+                                    })
+                                    .catch((e) => notify(e instanceof Error ? e.message : 'Signal failed.', 'error'))
+                                }
+                                className="rounded-lg px-2 py-1 text-[10px] text-red-400 hover:bg-red-500/20"
+                                title="Terminate (SIGTERM)"
+                              >
+                                TERM
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              )
+            ) : rows.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
                 <p className="text-xs text-[var(--nos-muted)]">
                   {wm.windows.length === 0 ? 'No open windows.' : 'No windows match your filter.'}
@@ -747,33 +895,76 @@ export const TaskManagerApp: React.FC<AppRuntimeProps> = ({
           </div>
 
           {halSnap ? (
-            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-              {[
-                ['HAL Target', halSnap.target],
-                ['Logical CPU Cores', String(halSnap.cpuCores)],
-                ['Device RAM Hint', halSnap.deviceMemoryGb ? `${halSnap.deviceMemoryGb} GB` : 'Restricted'],
-                ['Display Viewport', `${halSnap.displayWidth}×${halSnap.displayHeight} @ ${halSnap.pixelRatio}x`],
-                ['Network Link', halSnap.online ? `Online${halSnap.connectionType ? ` (${halSnap.connectionType})` : ''}` : 'Offline'],
-                ['WebGPU Adapter', halSnap.webGpuAvailable ? halSnap.webGpuAdapterName || 'Ready' : 'Canvas2D Fallback'],
-                ['WebAssembly', halSnap.wasmAvailable ? 'Supported' : 'Unavailable'],
-                ['OPFS Block Store', halSnap.opfsAvailable ? 'Supported' : 'Unavailable'],
-                ['Host Directory Mount', halSnap.localFsAvailable ? 'Supported' : 'Unavailable'],
-                ['COI / SharedArrayBuffer', `${halSnap.coiActive ? 'COI Active' : 'No COI'} · ${halSnap.sharedArrayBuffer ? 'SAB Ready' : 'No SAB'}`],
-                ['Wake Lock API', halSnap.wakeLockSupported ? (halSnap.wakeLockActive ? 'Engaged' : 'Standby') : 'Unsupported'],
-                [
-                  'Origin Quota',
-                  halSnap.storageUsageBytes != null && halSnap.storageQuotaBytes != null
-                    ? `${formatBytes(halSnap.storageUsageBytes)} / ${formatBytes(halSnap.storageQuotaBytes)}`
-                    : 'Unknown',
-                ],
-              ].map(([k, v]) => (
-                <div key={k} className="rounded-xl border border-[var(--nos-border)] bg-white/[0.03] p-3">
-                  <div className="text-[10px] uppercase tracking-wider text-[var(--nos-muted)]">{k}</div>
-                  <div className="mt-1 truncate font-mono-tabular text-xs font-medium" title={v}>
-                    {v}
+            <div className="space-y-3">
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                {[
+                  ['HAL Target', halSnap.target],
+                  ['C11 Daemon (nos-hald)', daemonStatus?.available ? `${daemonStatus.version || 'Active'}` : 'Standby / Unavailable'],
+                  ['SQLite WAL Store', sqliteStatus?.enabled ? `${sqliteStatus.journalMode.toUpperCase()} · v${sqliteStatus.schemaVersion} (${sqliteStatus.kvCount} KV)` : 'JSON Fallback'],
+                  ['Logical CPU Cores', String(halSnap.cpuCores)],
+                  ['Device RAM Hint', halSnap.deviceMemoryGb ? `${halSnap.deviceMemoryGb} GB` : 'Restricted'],
+                  ['Display Viewport', `${halSnap.displayWidth}×${halSnap.displayHeight} @ ${halSnap.pixelRatio}x`],
+                  ['Network Link', halSnap.online ? `Online${halSnap.connectionType ? ` (${halSnap.connectionType})` : ''}` : 'Offline'],
+                  ['WebGPU Adapter', halSnap.webGpuAvailable ? halSnap.webGpuAdapterName || 'Ready' : 'Canvas2D Fallback'],
+                  ['WebAssembly', halSnap.wasmAvailable ? 'Supported' : 'Unavailable'],
+                  ['OPFS Block Store', halSnap.opfsAvailable ? 'Supported' : 'Unavailable'],
+                  ['COI / SharedArrayBuffer', `${halSnap.coiActive ? 'COI Active' : 'No COI'} · ${halSnap.sharedArrayBuffer ? 'SAB Ready' : 'No SAB'}`],
+                  ['Wake Lock API', halSnap.wakeLockSupported ? (halSnap.wakeLockActive ? 'Engaged' : 'Standby') : 'Unsupported'],
+                ].map(([k, v]) => (
+                  <div key={k} className="rounded-xl border border-[var(--nos-border)] bg-white/[0.03] p-3">
+                    <div className="text-[10px] uppercase tracking-wider text-[var(--nos-muted)]">{k}</div>
+                    <div className="mt-1 truncate font-mono-tabular text-xs font-medium" title={v}>
+                      {v}
+                    </div>
                   </div>
+                ))}
+              </div>
+
+              {nativeHal && (
+                <div className="rounded-2xl border border-[var(--nos-border)] bg-white/[0.02] p-3 space-y-2">
+                  <div className="text-[11px] font-semibold">Linux Kernel Hardware Telemetry (/proc &amp; /sys via nos-hald)</div>
+                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 font-mono-tabular text-[11px]">
+                    <div className="rounded-lg border border-[var(--nos-border)] p-2">
+                      <div className="text-[10px] text-[var(--nos-muted)]">cgroups v2</div>
+                      <div>{nativeHal.cgroup.v2 ? `Active · ${formatBytes(nativeHal.cgroup.memory_current_bytes)}` : 'Not mounted'}</div>
+                    </div>
+                    <div className="rounded-lg border border-[var(--nos-border)] p-2">
+                      <div className="text-[10px] text-[var(--nos-muted)]">Power / Battery</div>
+                      <div>
+                        {nativeHal.battery.present
+                          ? `${nativeHal.battery.capacity_pct}% (${nativeHal.battery.status})`
+                          : nativeHal.battery.ac_online
+                          ? 'AC Mains Online'
+                          : 'Host AC / Virtual'}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-[var(--nos-border)] p-2">
+                      <div className="text-[10px] text-[var(--nos-muted)]">PipeWire Audio</div>
+                      <div>
+                        {nativeHal.audio.available
+                          ? `${nativeHal.audio.volume_pct}%${nativeHal.audio.muted ? ' [MUTED]' : ''}`
+                          : 'Browser WebAudio'}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-[var(--nos-border)] p-2">
+                      <div className="text-[10px] text-[var(--nos-muted)]">Wayland / labwc</div>
+                      <div>
+                        {nativeHal.wayland.active
+                          ? `${nativeHal.wayland.display}${nativeHal.wayland.labwc ? ' (labwc)' : ''}`
+                          : 'Headless / Server Host'}
+                      </div>
+                    </div>
+                  </div>
+                  {nativeHal.net.length > 0 && (
+                    <div className="text-[10px] font-mono-tabular text-[var(--nos-muted)]">
+                      NICs:{' '}
+                      {nativeHal.net
+                        .map((n) => `${n.name}[${n.operstate} rx=${formatBytes(n.rx_bytes)} tx=${formatBytes(n.tx_bytes)}]`)
+                        .join(' · ')}
+                    </div>
+                  )}
                 </div>
-              ))}
+              )}
             </div>
           ) : (
             <div className="text-[var(--nos-muted)]">Probing hardware capabilities…</div>

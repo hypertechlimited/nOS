@@ -43,6 +43,8 @@ import {
   securityHeaders,
 } from './server/security.ts';
 import { getServerMetrics, startMetricsSampler } from './server/metrics.ts';
+import { nativeHald } from './server/nativeBridge.ts';
+import { getSqliteStorageStatus } from './server/storage.ts';
 import {
   fetchWeatherForecast,
   normalizeWeatherUnit,
@@ -133,6 +135,154 @@ async function bootstrap() {
   // ── Real-Time Host CPU/RAM Metrics (authenticated) ──────────────────────
   app.get('/api/system/metrics', requireAuth, (_req, res) => {
     res.json(getServerMetrics());
+  });
+
+  // ── Native C11 HAL & Process Telemetry Bridges (authenticated / admin) ──
+  app.get('/api/native/status', requireAuth, async (_req, res) => {
+    const status = await nativeHald.getStatus();
+    res.json(status);
+  });
+
+  app.get('/api/native/metrics', requireAuth, async (_req, res) => {
+    try {
+      const metrics = await nativeHald.getMetrics();
+      res.json(metrics);
+    } catch (err) {
+      res.status(503).json({ error: err instanceof Error ? err.message : 'Native metrics unavailable.' });
+    }
+  });
+
+  app.get('/api/native/procs', requireAuth, async (_req, res) => {
+    try {
+      const processes = await nativeHald.listProcesses();
+      res.json({ processes });
+    } catch (err) {
+      res.status(503).json({ error: err instanceof Error ? err.message : 'Process list unavailable.' });
+    }
+  });
+
+  app.post('/api/native/procs/signal', requireAdmin, async (req: AuthenticatedRequest, res) => {
+    try {
+      const pid = Number(req.body?.pid);
+      const signal = String(req.body?.signal || 'SIGTERM');
+      const result = await nativeHald.signalProcess(pid, signal);
+      appendAuditEvent({
+        actorUserId: req.user!.id,
+        actorUsername: req.user!.username,
+        category: 'admin',
+        level: signal === 'SIGKILL' ? 'warn' : 'info',
+        action: 'native.proc_signal',
+        detail: `Sent ${result.signal} to host PID ${result.pid}`,
+        ip: req.ip,
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Signal failed.' });
+    }
+  });
+
+  app.post('/api/native/procs/renice', requireAdmin, async (req: AuthenticatedRequest, res) => {
+    try {
+      const pid = Number(req.body?.pid);
+      const nice = Number(req.body?.nice);
+      const result = await nativeHald.reniceProcess(pid, nice);
+      appendAuditEvent({
+        actorUserId: req.user!.id,
+        actorUsername: req.user!.username,
+        category: 'admin',
+        action: 'native.proc_renice',
+        detail: `Set nice=${result.nice} on host PID ${result.pid}`,
+        ip: req.ip,
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Renice failed.' });
+    }
+  });
+
+  app.get('/api/native/hal', requireAuth, async (_req, res) => {
+    try {
+      const hal = await nativeHald.probeHal();
+      res.json(hal);
+    } catch (err) {
+      res.status(503).json({ error: err instanceof Error ? err.message : 'HAL probe unavailable.' });
+    }
+  });
+
+  app.get('/api/native/apps', requireAuth, async (_req, res) => {
+    try {
+      const apps = await nativeHald.listDesktopApps();
+      res.json({ apps });
+    } catch (err) {
+      res.status(503).json({ error: err instanceof Error ? err.message : 'Desktop app scan unavailable.' });
+    }
+  });
+
+  app.post('/api/native/apps/launch', requireAdmin, async (req: AuthenticatedRequest, res) => {
+    try {
+      const desktopId = String(req.body?.desktopId || '');
+      const result = await nativeHald.launchDesktopApp(desktopId);
+      appendAuditEvent({
+        actorUserId: req.user!.id,
+        actorUsername: req.user!.username,
+        category: 'admin',
+        action: 'native.app_launch',
+        detail: `Launched desktop app ${result.desktopId} (pid=${result.pid})`,
+        ip: req.ip,
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Launch failed.' });
+    }
+  });
+
+  app.post('/api/native/power', requireAdmin, async (req: AuthenticatedRequest, res) => {
+    const action = String(req.body?.action || '') as 'suspend' | 'reboot' | 'shutdown';
+    if (!['suspend', 'reboot', 'shutdown'].includes(action)) {
+      res.status(400).json({ error: 'Invalid power action.' });
+      return;
+    }
+    try {
+      await nativeHald.powerAction(action);
+      appendAuditEvent({
+        actorUserId: req.user!.id,
+        actorUsername: req.user!.username,
+        category: 'admin',
+        level: 'warn',
+        action: 'native.power_action',
+        detail: `Dispatched host power action '${action}'`,
+        ip: req.ip,
+      });
+      res.json({ ok: true, action });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Power action failed.' });
+    }
+  });
+
+  app.post('/api/native/audio', requireAuth, async (req, res) => {
+    try {
+      const volumePct = Number(req.body?.volumePct ?? -1);
+      const mute = typeof req.body?.mute === 'boolean' ? req.body.mute : undefined;
+      await nativeHald.setAudio(volumePct, mute);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Audio control failed.' });
+    }
+  });
+
+  app.post('/api/native/cgroup/freeze', requireAdmin, async (req: AuthenticatedRequest, res) => {
+    try {
+      const appId = String(req.body?.appId || '');
+      const freeze = Boolean(req.body?.freeze);
+      await nativeHald.cgroupFreeze(appId, freeze);
+      res.json({ ok: true, appId, freeze });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'cgroup freeze unavailable.' });
+    }
+  });
+
+  app.get('/api/storage/status', requireAuth, (_req, res) => {
+    res.json(getSqliteStorageStatus());
   });
 
   // ── Weather Proxy Routes (Open-Meteo, authenticated & validated) ────────
@@ -851,6 +1001,12 @@ async function bootstrap() {
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`nOS 2.0 server listening on http://0.0.0.0:${PORT} (prod=${IS_PROD}, coi=${ENABLE_COI})`);
   });
+
+  const cleanExit = () => {
+    nativeHald.shutdown();
+  };
+  process.once('SIGTERM', cleanExit);
+  process.once('SIGINT', cleanExit);
 }
 
 bootstrap().catch((err) => {

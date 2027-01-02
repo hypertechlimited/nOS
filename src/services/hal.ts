@@ -4,7 +4,12 @@ import type {
   HalNetworkFetchOptions,
   HalNetworkFetchResult,
   HalTarget,
+  NativeDaemonStatus,
+  NativeDesktopAppEntry,
+  NativeHalHardwareProbe,
+  NativeHostProcess,
 } from '../types/os';
+import { isStaticMode } from '../lib/staticMode';
 import { privacyMonitor } from './privacyMonitor';
 
 export interface HalPowerController {
@@ -64,6 +69,17 @@ export interface HalAuthController {
   readonly supportsBiometric: boolean;
 }
 
+export interface HalNativeController {
+  getDaemonStatus: () => Promise<NativeDaemonStatus>;
+  listHostProcesses: () => Promise<NativeHostProcess[]>;
+  signalHostProcess: (pid: number, signal: string) => Promise<void>;
+  reniceHostProcess: (pid: number, nice: number) => Promise<void>;
+  probeHardware: () => Promise<NativeHalHardwareProbe | null>;
+  listDesktopApps: () => Promise<NativeDesktopAppEntry[]>;
+  launchDesktopApp: (desktopId: string) => Promise<number | null>;
+  freezeCgroupApp: (appId: string, freeze: boolean) => Promise<void>;
+}
+
 export interface PlatformHAL {
   readonly target: HalTarget;
   probeCapabilities: () => Promise<HalCapabilitiesSnapshot>;
@@ -77,6 +93,7 @@ export interface PlatformHAL {
   pty: HalPtyController;
   launcher: HalLauncherController;
   auth: HalAuthController;
+  native: HalNativeController;
 }
 
 export function normalizeLocationReading(
@@ -433,6 +450,28 @@ class BrowserHostHAL implements PlatformHAL {
     },
   };
 
+  private async nativeJson<T>(url: string, init?: RequestInit): Promise<T> {
+    const res = await fetch(url, {
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'nOS',
+        ...(init?.headers || {}),
+      },
+      ...init,
+    });
+    const data = (await res.json().catch(() => null)) as (T & { error?: string }) | null;
+    if (!res.ok) {
+      throw new Error(data?.error || `Native HAL request failed (HTTP ${res.status})`);
+    }
+    if (!data) {
+      throw new Error('Empty response from native HAL bridge.');
+    }
+    return data;
+  }
+
+  private cachedHaldAvailable = false;
+
   pty: HalPtyController = {
     get supported() {
       return detectHalTarget() === 'desktop-tauri' || detectHalTarget() === 'linux-session';
@@ -445,7 +484,17 @@ class BrowserHostHAL implements PlatformHAL {
     },
     launchDesktopApp: async (desktopId: string) => {
       const res = await this.invokeTauri<{ ok?: boolean }>('nos_launch_desktop_app', { desktopId });
-      return Boolean(res?.ok);
+      if (res?.ok) return true;
+      if (isStaticMode()) return false;
+      try {
+        await this.nativeJson('/api/native/apps/launch', {
+          method: 'POST',
+          body: JSON.stringify({ desktopId }),
+        });
+        return true;
+      } catch {
+        return false;
+      }
     },
   };
 
@@ -453,6 +502,74 @@ class BrowserHostHAL implements PlatformHAL {
     supported: true,
     get supportsBiometric() {
       return detectHalTarget() === 'linux-session';
+    },
+  };
+
+  native: HalNativeController = {
+    getDaemonStatus: async (): Promise<NativeDaemonStatus> => {
+      if (isStaticMode()) {
+        return {
+          available: false,
+          binaryInstalled: false,
+          socketPath: '',
+          version: null,
+          error: 'Static/offline mode',
+        };
+      }
+      try {
+        const status = await this.nativeJson<NativeDaemonStatus>('/api/native/status');
+        this.cachedHaldAvailable = Boolean(status.available);
+        return status;
+      } catch (err) {
+        return {
+          available: false,
+          binaryInstalled: false,
+          socketPath: '',
+          version: null,
+          error: err instanceof Error ? err.message : 'Unavailable',
+        };
+      }
+    },
+    listHostProcesses: async (): Promise<NativeHostProcess[]> => {
+      const res = await this.nativeJson<{ processes?: NativeHostProcess[] }>('/api/native/procs');
+      return Array.isArray(res.processes) ? res.processes : [];
+    },
+    signalHostProcess: async (pid: number, signal: string): Promise<void> => {
+      await this.nativeJson('/api/native/procs/signal', {
+        method: 'POST',
+        body: JSON.stringify({ pid, signal }),
+      });
+    },
+    reniceHostProcess: async (pid: number, nice: number): Promise<void> => {
+      await this.nativeJson('/api/native/procs/renice', {
+        method: 'POST',
+        body: JSON.stringify({ pid, nice }),
+      });
+    },
+    probeHardware: async (): Promise<NativeHalHardwareProbe | null> => {
+      if (isStaticMode()) return null;
+      try {
+        return await this.nativeJson<NativeHalHardwareProbe>('/api/native/hal');
+      } catch {
+        return null;
+      }
+    },
+    listDesktopApps: async (): Promise<NativeDesktopAppEntry[]> => {
+      const res = await this.nativeJson<{ apps?: NativeDesktopAppEntry[] }>('/api/native/apps');
+      return Array.isArray(res.apps) ? res.apps : [];
+    },
+    launchDesktopApp: async (desktopId: string): Promise<number | null> => {
+      const res = await this.nativeJson<{ pid?: number }>('/api/native/apps/launch', {
+        method: 'POST',
+        body: JSON.stringify({ desktopId }),
+      });
+      return typeof res.pid === 'number' ? res.pid : null;
+    },
+    freezeCgroupApp: async (appId: string, freeze: boolean): Promise<void> => {
+      await this.nativeJson('/api/native/cgroup/freeze', {
+        method: 'POST',
+        body: JSON.stringify({ appId, freeze }),
+      });
     },
   };
 
@@ -475,8 +592,12 @@ class BrowserHostHAL implements PlatformHAL {
       }
     }
 
-    const quota = await this.storage.estimateQuota();
+    const [quota, daemon] = await Promise.all([
+      this.storage.estimateQuota(),
+      this.native.getDaemonStatus().catch(() => null),
+    ]);
     const dims = this.display.getDimensions();
+    const haldReady = Boolean(daemon?.available || this.cachedHaldAvailable);
 
     return {
       target: this.target,
@@ -500,14 +621,14 @@ class BrowserHostHAL implements PlatformHAL {
       storageUsageBytes: quota.usageBytes,
       storageQuotaBytes: quota.quotaBytes,
       controllers: {
-        power: this.power.supported || this.target === 'linux-session',
+        power: this.power.supported || this.target === 'linux-session' || haldReady,
         network: this.network.supported,
         location: this.location.supported,
         audio: this.audio.supported,
         display: this.display.supported,
         storage: this.storage.supported,
-        pty: this.pty.supported,
-        launcher: this.launcher.supported,
+        pty: this.pty.supported || haldReady,
+        launcher: this.launcher.supported || haldReady,
         auth: this.auth.supported,
       },
     };

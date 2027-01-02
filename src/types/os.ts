@@ -1020,6 +1020,80 @@ export interface WrappedPwaPackage {
   updatedAt: number;
 }
 
+// ---- Native C11 Daemon (nos-hald) & SQLite WAL Telemetry ----
 
+export interface NativeDaemonStatus {
+  available: boolean;
+  binaryInstalled: boolean;
+  socketPath: string;
+  version: string | null;
+  error?: string;
+}
 
+export interface NativeHostProcess {
+  pid: number;
+  ppid: number;
+  state: string;
+  nice: number;
+  rss_bytes: number;
+  utime_ticks: number;
+  stime_ticks: number;
+  uid: number;
+  name: string;
+}
 
+export interface NativeHalHardwareProbe {
+  cgroup: {
+    v2: boolean;
+    freeze_writable: boolean;
+    memory_reclaim_writable: boolean;
+    memory_current_bytes: number;
+    controllers: string;
+  };
+  battery: {
+    present: boolean;
+    capacity_pct: number;
+    status: string;
+    ac_online: boolean;
+    supply: string;
+  };
+  net: Array<{
+    name: string;
+    operstate: string;
+    wireless: boolean;
+    rx_bytes: number;
+    tx_bytes: number;
+  }>;
+  audio: {
+    available: boolean;
+    volume_pct: number;
+    muted: boolean;
+  };
+  wayland: {
+    active: boolean;
+    display: string;
+    labwc: boolean;
+  };
+}
+
+export interface NativeDesktopAppEntry {
+  id: string;
+  name: string;
+  exec: string;
+  icon: string;
+  categories: string;
+}
+
+export interface SqliteStorageStatus {
+  enabled: boolean;
+  dbPath: string;
+  journalMode: string;
+  synchronous: string;
+  pageSize: number;
+  pageCount: number;
+  schemaVersion: number;
+  kvCount: number;
+  telemetryCount: number;
+  dbBytes: number;
+  walBytes: number;
+}

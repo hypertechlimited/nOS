@@ -4,11 +4,13 @@ import { apiFetch, formatBytes } from '../lib/api';
 import { APP_REGISTRY, findAppForFile } from '../lib/apps';
 import { evaluateUrlSafety } from '../lib/securityScanner';
 import { THEME_IDS } from '../lib/themes';
+import { isStaticMode } from '../lib/staticMode';
 import { clampWorkspaceIndex } from '../lib/windowManager';
 import { antivirusService } from '../services/antivirusService';
 import { clipboardService } from '../services/clipboardService';
 import { platformHal } from '../services/hal';
 import { nativeKernel } from '../services/kernel';
+import { realtimeClient } from '../services/realtimeClient';
 import {
   getScheme,
   joinVfsPath,
@@ -120,6 +122,42 @@ function commonPrefix(items: string[]): string {
   return prefix;
 }
 
+function stripAnsiControl(raw: string): string {
+  // Strip CSI/OSC ANSI escape codes cleanly in TypeScript (no regex literals in templates)
+  let out = '';
+  let i = 0;
+  while (i < raw.length) {
+    const code = raw.charCodeAt(i);
+    if (code === 27) {
+      const next = raw[i + 1];
+      if (next === '[') {
+        i += 2;
+        while (i < raw.length && !(raw.charCodeAt(i) >= 0x40 && raw.charCodeAt(i) <= 0x7e)) {
+          i += 1;
+        }
+        i += 1;
+        continue;
+      }
+      if (next === ']') {
+        i += 2;
+        while (i < raw.length && raw.charCodeAt(i) !== 7 && !(raw[i] === '\x1b' && raw[i + 1] === '\\')) {
+          i += 1;
+        }
+        if (raw[i] === '\x1b') i += 2;
+        else i += 1;
+        continue;
+      }
+    }
+    if (code === 13) {
+      i += 1;
+      continue;
+    }
+    out += raw[i];
+    i += 1;
+  }
+  return out;
+}
+
 export const TerminalApp: React.FC<AppRuntimeProps> = ({
   isFocused,
   args,
@@ -132,10 +170,19 @@ export const TerminalApp: React.FC<AppRuntimeProps> = ({
   windowManager,
 }) => {
   const isMobile = layoutMode === 'mobile';
-  const [tab, setTab] = useState<'shell' | 'runtime'>('shell');
+  const [tab, setTab] = useState<'shell' | 'pty' | 'runtime'>('shell');
   const [splitOpen, setSplitOpen] = useState(false);
   const [splitRatio, setSplitRatio] = useState(62);
   const [copied, setCopied] = useState(false);
+  const [ptyId, setPtyId] = useState<number | null>(null);
+  const [ptyPid, setPtyPid] = useState<number | null>(null);
+  const [ptyStatus, setPtyStatus] = useState<'idle' | 'connecting' | 'active' | 'exited' | 'error'>('idle');
+  const [ptyError, setPtyError] = useState<string | null>(null);
+  const [ptyBuffer, setPtyBuffer] = useState<string>('Connect to launch a real POSIX shell (openpty + C11 epoll daemon)...\n');
+  const [ptyInput, setPtyInput] = useState<string>('');
+  const ptyOutputRef = useRef<HTMLDivElement | null>(null);
+  const ptyInputRef = useRef<HTMLInputElement | null>(null);
+  const ptyIdRef = useRef<number | null>(null);
   const [cwd, setCwd] = useState(() => (args?.path && /^(home|opfs|local):/.test(args.path) ? args.path : 'home:/'));
   const [input, setInput] = useState('');
   const [history, setHistory] = useState<string[]>([]);
@@ -209,6 +256,89 @@ export const TerminalApp: React.FC<AppRuntimeProps> = ({
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
     };
+  }, []);
+
+  useEffect(() => {
+    ptyIdRef.current = ptyId;
+  }, [ptyId]);
+
+  useEffect(() => {
+    const el = ptyOutputRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [ptyBuffer, tab]);
+
+  useEffect(() => {
+    const unsub = realtimeClient.onFrame((frame) => {
+      const ftype = String(frame.type || '');
+      if (ftype === 'pty:spawned') {
+        const id = Number(frame.ptyId);
+        const pid = Number(frame.pid) || null;
+        setPtyId(id);
+        setPtyPid(pid);
+        setPtyStatus('active');
+        setPtyError(null);
+        setPtyBuffer((prev) => `${prev}[nos-hald] Attached POSIX PTY #${id} (pid=${pid ?? '—'})\n`);
+      } else if (ftype === 'pty:output' && Number(frame.ptyId) === ptyIdRef.current) {
+        const text = stripAnsiControl(String(frame.text || ''));
+        setPtyBuffer((prev) => (prev + text).slice(-24_000));
+      } else if (ftype === 'pty:exit' && Number(frame.ptyId) === ptyIdRef.current) {
+        setPtyStatus('exited');
+        setPtyId(null);
+        setPtyPid(null);
+        setPtyBuffer((prev) => `${prev}\n[nos-hald] Shell exited.\n`);
+      } else if (ftype === 'pty:error') {
+        const msg = String(frame.error || 'Unable to start native PTY.');
+        setPtyStatus('error');
+        setPtyError(msg);
+      }
+    });
+    return () => {
+      unsub();
+      if (ptyIdRef.current !== null) {
+        realtimeClient.send({ type: 'pty:close', ptyId: ptyIdRef.current });
+      }
+    };
+  }, []);
+
+  const spawnNativePty = useCallback(() => {
+    if (isStaticMode()) {
+      setPtyStatus('error');
+      setPtyError('Native C11 PTY requires a running nOS Linux/Node host server.');
+      return;
+    }
+    if (user.role !== 'admin') {
+      setPtyStatus('error');
+      setPtyError('Administrator privileges are required for native host PTY shells.');
+      return;
+    }
+    if (ptyIdRef.current !== null) {
+      realtimeClient.send({ type: 'pty:close', ptyId: ptyIdRef.current });
+      setPtyId(null);
+      setPtyPid(null);
+    }
+    setPtyError(null);
+    setPtyStatus('connecting');
+    realtimeClient.connect();
+    const sent = realtimeClient.send({ type: 'pty:spawn', cols: 96, rows: 28 });
+    if (!sent) {
+      window.setTimeout(() => {
+        const retried = realtimeClient.send({ type: 'pty:spawn', cols: 96, rows: 28 });
+        if (!retried) {
+          setPtyStatus('error');
+          setPtyError('Realtime WebSocket is still connecting — click Connect PTY again.');
+        }
+      }, 450);
+    }
+  }, [user.role]);
+
+  const closeNativePty = useCallback(() => {
+    if (ptyIdRef.current !== null) {
+      realtimeClient.send({ type: 'pty:close', ptyId: ptyIdRef.current });
+      setPtyId(null);
+      setPtyPid(null);
+      setPtyStatus('idle');
+      setPtyBuffer((prev) => `${prev}\n[nos-hald] Detached PTY session.\n`);
+    }
   }, []);
 
   const push = useCallback((text: string, kind: Line['kind'] = 'out') => {
@@ -913,7 +1043,115 @@ export const TerminalApp: React.FC<AppRuntimeProps> = ({
     </div>
   );
 
+  const renderPtyPanel = () => (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-white/[0.02] px-3 py-1.5 font-mono-tabular text-[11px]">
+        <div className="flex items-center gap-2">
+          <span
+            className={`h-2 w-2 rounded-full ${
+              ptyStatus === 'active'
+                ? 'bg-emerald-400'
+                : ptyStatus === 'connecting'
+                ? 'bg-amber-400'
+                : ptyStatus === 'error'
+                ? 'bg-red-400'
+                : 'bg-slate-400'
+            }`}
+          />
+          <span>
+            {ptyStatus === 'active'
+              ? `Native POSIX PTY #${ptyId} (PID ${ptyPid ?? '—'})`
+              : ptyStatus === 'connecting'
+              ? 'Spawning native PTY via nos-hald…'
+              : 'POSIX PTY Disconnected (openpty + C11 epoll)'}
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          {ptyStatus === 'active' ? (
+            <>
+              <button
+                type="button"
+                onClick={() => ptyId !== null && realtimeClient.send({ type: 'pty:input', ptyId, data: '\x03' })}
+                className="nos-btn py-0.5 px-2 text-[10.5px]"
+              >
+                Ctrl+C
+              </button>
+              <button
+                type="button"
+                onClick={() => setPtyBuffer('')}
+                className="nos-btn py-0.5 px-2 text-[10.5px]"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                onClick={closeNativePty}
+                className="nos-btn nos-btn-danger py-0.5 px-2 text-[10.5px]"
+              >
+                Detach
+              </button>
+            </>
+          ) : (
+            <button type="button" onClick={spawnNativePty} className="nos-btn nos-btn-primary py-0.5 px-2.5 text-[10.5px]">
+              Connect Native PTY
+            </button>
+          )}
+        </div>
+      </div>
+
+      {ptyError && (
+        <div className="border-b border-red-400/20 bg-red-500/10 px-3 py-1.5 text-[11px] text-red-200">
+          {ptyError}
+        </div>
+      )}
+
+      <div
+        ref={ptyOutputRef}
+        onClick={() => ptyInputRef.current?.focus({ preventScroll: true })}
+        style={{ fontSize: 'var(--nos-terminal-font, 12px)' }}
+        className="min-h-0 flex-1 overflow-y-auto p-3 font-mono-tabular leading-relaxed text-[#d6e0f0] select-text whitespace-pre-wrap break-words"
+      >
+        {ptyBuffer}
+      </div>
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (ptyId === null) {
+            spawnNativePty();
+            return;
+          }
+          const line = ptyInput;
+          setPtyInput('');
+          realtimeClient.send({ type: 'pty:input', ptyId, data: `${line}\n` });
+        }}
+        className="flex shrink-0 items-center gap-2 border-t border-white/10 px-3 py-2 font-mono-tabular"
+      >
+        <span className="shrink-0 text-emerald-400">{ptyStatus === 'active' ? 'sh>' : 'pty>'}</span>
+        <input
+          ref={ptyInputRef}
+          type="text"
+          value={ptyInput}
+          onChange={(e) => setPtyInput(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.ctrlKey && e.key.toLowerCase() === 'c' && ptyId !== null) {
+              e.preventDefault();
+              realtimeClient.send({ type: 'pty:input', ptyId, data: '\x03' });
+            } else if (e.ctrlKey && e.key.toLowerCase() === 'l') {
+              e.preventDefault();
+              setPtyBuffer('');
+            }
+          }}
+          placeholder={ptyStatus === 'active' ? 'Run native Linux shell command (Enter to send)...' : 'Click Connect Native PTY or press Enter...'}
+          className="w-full min-w-0 bg-transparent text-xs text-white outline-none"
+          spellCheck={false}
+        />
+      </form>
+    </div>
+  );
+
   const showShell = splitOpen && !isMobile ? true : tab === 'shell';
+  const showPty = !splitOpen && tab === 'pty';
   const showRuntime = splitOpen && !isMobile ? true : tab === 'runtime';
 
   return (
@@ -925,7 +1163,17 @@ export const TerminalApp: React.FC<AppRuntimeProps> = ({
           onClick={() => setTab('shell')}
           className={`nos-btn py-1 text-[11px] ${!splitOpen && tab === 'shell' ? 'nos-btn-primary' : ''}`}
         >
-          <TermIcon className="h-3.5 w-3.5" /> Shell
+          <TermIcon className="h-3.5 w-3.5" /> VFS Shell
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setSplitOpen(false);
+            setTab('pty');
+          }}
+          className={`nos-btn py-1 text-[11px] ${!splitOpen && tab === 'pty' ? 'nos-btn-primary' : ''}`}
+        >
+          <TermIcon className="h-3.5 w-3.5 text-emerald-300" /> Native PTY (C)
         </button>
         <button
           type="button"
@@ -969,6 +1217,7 @@ export const TerminalApp: React.FC<AppRuntimeProps> = ({
       )}
 
       <div ref={splitWrapRef} className="flex min-h-0 flex-1 overflow-hidden">
+        {showPty && <div className="flex min-h-0 min-w-0 flex-1 flex-col">{renderPtyPanel()}</div>}
         {showShell && (
           <div
             className="flex min-h-0 min-w-0 flex-col"

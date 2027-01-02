@@ -973,3 +973,52 @@ export function clearSessionSnapshot(userId: string): void {
     // ignore
   }
 }
+
+export interface CompositorProfileRecommendation {
+  lowPower: boolean;
+  reason: string;
+  recommendedBlurPx: number;
+  recommendedGlassMode: 'solid' | 'balanced';
+}
+
+export function detectLowPowerCompositor(input?: {
+  deviceMemoryGb?: number | null;
+  hardwareConcurrency?: number | null;
+  rendererName?: string | null;
+}): CompositorProfileRecommendation {
+  const mem = input?.deviceMemoryGb ?? null;
+  const cores = input?.hardwareConcurrency ?? null;
+  const renderer = String(input?.rendererName || '').toLowerCase();
+
+  if (/llvmpipe|swiftshader|softpipe|microsoft basic render|lavapipe/.test(renderer)) {
+    return {
+      lowPower: true,
+      reason: `Software GPU renderer detected (${input?.rendererName})`,
+      recommendedBlurPx: 0,
+      recommendedGlassMode: 'solid',
+    };
+  }
+  if (typeof mem === 'number' && mem > 0 && mem <= 2) {
+    return {
+      lowPower: true,
+      reason: `Constrained host memory (${mem} GB)`,
+      recommendedBlurPx: 4,
+      recommendedGlassMode: 'solid',
+    };
+  }
+  if (typeof cores === 'number' && cores > 0 && cores <= 2) {
+    return {
+      lowPower: true,
+      reason: `Low-core CPU host (${cores} cores)`,
+      recommendedBlurPx: 6,
+      recommendedGlassMode: 'solid',
+    };
+  }
+  return {
+    lowPower: false,
+    reason: 'Hardware-accelerated compositor path',
+    recommendedBlurPx: 22,
+    recommendedGlassMode: 'balanced',
+  };
+}
+

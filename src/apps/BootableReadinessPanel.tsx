@@ -1,37 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Cpu, HardDrive, Layers, Moon, ShieldCheck } from 'lucide-react';
+import { apiFetch } from '../lib/api';
+import { detectLowPowerCompositor } from '../lib/windowManager';
 import { nativeKernel } from '../services/kernel';
 import { platformHal } from '../services/hal';
 import { batteryService } from '../services/batteryService';
-import type { HalCapabilitiesSnapshot, KernelEfficiencySummary, UserSettings } from '../types/os';
+import type {
+  HalCapabilitiesSnapshot,
+  KernelEfficiencySummary,
+  NativeDaemonStatus,
+  SqliteStorageStatus,
+  UserSettings,
+} from '../types/os';
 
 interface BootableReadinessPanelProps {
   settings: UserSettings;
   notify: (msg: string, tone?: 'info' | 'success' | 'warning' | 'error') => void;
 }
-
-const BOOT_STAGES = [
-  {
-    stage: 'Stage 1 · Web / PWA Shell',
-    detail: 'Installable offline workspace, OPFS sync, hardened Express auth, zero-trust agent broker.',
-    status: 'ready' as const,
-  },
-  {
-    stage: 'Stage 2 · Tauri v2 Desktop Wrapper',
-    detail: 'Rust + WebKitGTK native shell scaffold ready in packaging/tauri for native windowing.',
-    status: 'scaffolded' as const,
-  },
-  {
-    stage: 'Stage 3 · Wayland (labwc) + nos-hald',
-    detail: '0600 Unix-socket D-Bus bridge (logind, UPower, PipeWire, NetworkManager, UDisks2, Flatpak).',
-    status: 'planned' as const,
-  },
-  {
-    stage: 'Stage 4 · Bootable Debian ISO (live-build)',
-    detail: 'Reproducible signed ISO blueprint with Calamares AD/BS locale preset & QEMU smoke check.',
-    status: 'blueprint' as const,
-  },
-];
 
 export const BootableReadinessPanel: React.FC<BootableReadinessPanelProps> = ({
   settings,
@@ -41,12 +26,16 @@ export const BootableReadinessPanel: React.FC<BootableReadinessPanelProps> = ({
     nativeKernel.getEfficiencySummary()
   );
   const [halSnap, setHalSnap] = useState<HalCapabilitiesSnapshot | null>(null);
+  const [daemonStatus, setDaemonStatus] = useState<NativeDaemonStatus | null>(null);
+  const [sqliteStatus, setSqliteStatus] = useState<SqliteStorageStatus | null>(null);
   const [bat, setBat] = useState(() => batteryService.getSnapshot());
 
   useEffect(() => {
     const u1 = nativeKernel.subscribe(() => setEfficiency(nativeKernel.getEfficiencySummary()));
     const u2 = batteryService.subscribe(() => setBat(batteryService.getSnapshot()));
     void platformHal.probeCapabilities().then(setHalSnap).catch(() => {});
+    void platformHal.native.getDaemonStatus().then(setDaemonStatus).catch(() => {});
+    void apiFetch<SqliteStorageStatus>('/api/storage/status').then(setSqliteStatus).catch(() => {});
     return () => {
       u1();
       u2();
@@ -55,6 +44,38 @@ export const BootableReadinessPanel: React.FC<BootableReadinessPanelProps> = ({
 
   const blurPx = settings.backdropBlurPx ?? 22;
   const blurSeverity = blurPx > 24 && efficiency.activeProcesses > 6 ? 'warn' : 'ok';
+  const compositorHint = detectLowPowerCompositor({
+    deviceMemoryGb: halSnap?.deviceMemoryGb ?? null,
+    hardwareConcurrency: halSnap?.cpuCores ?? null,
+    rendererName: halSnap?.webGpuAdapterName ?? null,
+  });
+
+  const bootStages = [
+    {
+      stage: 'Stage 1 · Web / PWA Shell + SQLite WAL',
+      detail: sqliteStatus?.enabled
+        ? `SQLite ${sqliteStatus.journalMode.toUpperCase()} active (${sqliteStatus.pageSize}B pages, schema v${sqliteStatus.schemaVersion}).`
+        : 'Installable offline workspace, OPFS sync, hardened Express auth, zero-trust agent broker.',
+      status: 'ready' as const,
+    },
+    {
+      stage: 'Stage 2 · Tauri v2 Desktop Wrapper',
+      detail: 'Rust + WebKitGTK IPC wired directly to nos-hald Unix socket in packaging/tauri.',
+      status: 'ready' as const,
+    },
+    {
+      stage: 'Stage 3 · Wayland (labwc) + C11 nos-hald',
+      detail: daemonStatus?.available
+        ? `Live C11 daemon (${daemonStatus.version}) · epoll + openpty + /proc + cgroup v2.`
+        : 'C11 daemon (native/nos-hald) · 0600 Unix-socket /proc, openpty, cgroup v2 & .desktop launcher.',
+      status: daemonStatus?.available ? ('active' as const) : ('built' as const),
+    },
+    {
+      stage: 'Stage 4 · Bootable Debian ISO (live-build)',
+      detail: 'Stages C11 nos-hald + nos-session + labwc into Debian Bookworm live-build chroot + QEMU check.',
+      status: 'ready' as const,
+    },
+  ];
 
   const handleHibernate = () => {
     const res = nativeKernel.hibernateIdleProcesses();
@@ -125,11 +146,16 @@ export const BootableReadinessPanel: React.FC<BootableReadinessPanelProps> = ({
             </div>
           </div>
           <div className="rounded-xl border border-[var(--nos-border)] bg-black/15 p-2.5">
-            <div className="text-[10px] text-[var(--nos-muted)]">Reclaimed Pages</div>
+            <div className="text-[10px] text-[var(--nos-muted)]">C11 HAL Daemon</div>
             <div className="font-mono-tabular mt-0.5 text-sm font-semibold text-[var(--nos-primary)]">
-              {efficiency.reclaimedPagesTotal} p
+              {daemonStatus?.available ? daemonStatus.version || 'Connected' : 'Standby'}
             </div>
           </div>
+        </div>
+
+        <div className="rounded-xl border border-[var(--nos-border)] bg-black/10 px-3 py-2 text-[11px] text-[var(--nos-muted)]">
+          Compositor Advisory: <strong className="text-[var(--nos-text)]">{compositorHint.reason}</strong> · Recommended blur{' '}
+          <span className="font-mono-tabular text-[var(--nos-text)]">{compositorHint.recommendedBlurPx}px</span> ({compositorHint.recommendedGlassMode})
         </div>
 
         <div className="divide-y divide-[var(--nos-border)] border-t border-[var(--nos-border)] pt-2">
@@ -164,7 +190,7 @@ export const BootableReadinessPanel: React.FC<BootableReadinessPanelProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm font-semibold">
             <HardDrive className="h-4 w-4 text-[var(--nos-primary)]" />
-            <span>Bootable OS Readiness</span>
+            <span>Bootable OS Readiness (TS + C11 Architecture)</span>
           </div>
           <span className="font-mono-tabular text-[11px] text-[var(--nos-muted)]">
             Active target: {halSnap?.target || platformHal.target} · Battery:{' '}
@@ -173,7 +199,7 @@ export const BootableReadinessPanel: React.FC<BootableReadinessPanelProps> = ({
         </div>
 
         <div className="grid gap-2 sm:grid-cols-2">
-          {BOOT_STAGES.map((s) => (
+          {bootStages.map((s) => (
             <div
               key={s.stage}
               className="rounded-xl border border-[var(--nos-border)] bg-black/15 p-3"
@@ -182,7 +208,7 @@ export const BootableReadinessPanel: React.FC<BootableReadinessPanelProps> = ({
                 <span className="font-semibold text-[var(--nos-text)]">{s.stage}</span>
                 <span
                   className={`font-mono-tabular text-[10px] uppercase ${
-                    s.status === 'ready'
+                    s.status === 'active' || s.status === 'ready'
                       ? 'text-[var(--nos-text-success)]'
                       : 'text-[var(--nos-primary)]'
                   }`}
@@ -198,11 +224,11 @@ export const BootableReadinessPanel: React.FC<BootableReadinessPanelProps> = ({
         <div className="flex flex-wrap items-center gap-4 border-t border-[var(--nos-border)] pt-3 text-[11px] text-[var(--nos-muted)]">
           <span className="inline-flex items-center gap-1.5">
             <CheckCircle2 className="h-3.5 w-3.5 text-[var(--nos-text-success)]" />
-            Target idle RAM &lt; 1 GB (labwc Wayland)
+            Target idle RAM &lt; 1 GB (labwc Wayland + C11 nos-hald)
           </span>
           <span className="inline-flex items-center gap-1.5">
             <ShieldCheck className="h-3.5 w-3.5 text-[var(--nos-primary)]" />
-            0600 Unix-socket HAL (zero unauth TCP)
+            0600 Unix-socket HAL + SQLite WAL
           </span>
           <span className="inline-flex items-center gap-1.5">
             <Layers className="h-3.5 w-3.5 text-[var(--nos-accent)]" />

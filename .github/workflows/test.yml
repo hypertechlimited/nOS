@@ -1,4 +1,4 @@
-name: Lint & Typecheck
+name: Lint, Typecheck & Native C11 Verify
 
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   lint:
-    name: ESLint & TypeScript Check
+    name: Build C11 Daemon & Verify TypeScript Suite
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -24,11 +24,11 @@ jobs:
           node-version: '22'
           cache: npm
 
+      - name: Build & Test C11 HAL/PTY Daemon
+        run: make -C native/nos-hald test
+
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Lint
-        run: npm run lint
+      - name: Verify TypeScript, ESLint, Tests, and Build
+        run: npm run verify

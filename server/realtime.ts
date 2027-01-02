@@ -11,6 +11,7 @@ import {
   getChannelMessages,
   listChannelsForUser,
 } from './comm.ts';
+import { nativeHald } from './nativeBridge.ts';
 
 interface ClientSocketMeta {
   socketId: string;
@@ -19,10 +20,12 @@ interface ClientSocketMeta {
   ws: WebSocket;
   isAlive: boolean;
   joinedChannels: Set<string>;
+  ownedPtys: Map<number, () => void>;
   chatBucket: { count: number; resetAt: number };
   remoteInputBucket: { count: number; resetAt: number };
   remoteSnapshotBucket: { count: number; resetAt: number };
   rtcSignalBucket: { count: number; resetAt: number };
+  ptyInputBucket: { count: number; resetAt: number };
 }
 
 export type RemoteControlMode = 'view' | 'control';
@@ -344,10 +347,12 @@ export function attachRealtimeHub(server: http.Server): void {
       ws,
       isAlive: true,
       joinedChannels: new Set(),
+      ownedPtys: new Map(),
       chatBucket: { count: 0, resetAt: 0 },
       remoteInputBucket: { count: 0, resetAt: 0 },
       remoteSnapshotBucket: { count: 0, resetAt: 0 },
       rtcSignalBucket: { count: 0, resetAt: 0 },
+      ptyInputBucket: { count: 0, resetAt: 0 },
     };
 
     clientsBySocketId.set(socketId, meta);
@@ -735,12 +740,104 @@ export function attachRealtimeHub(server: http.Server): void {
           break;
         }
 
+        // ── Native C11 POSIX PTY Multiplexing (Admin-only) ────────────────
+        case 'pty:spawn': {
+          if (meta.user.role !== 'admin') {
+            sendJson(ws, {
+              type: 'pty:error',
+              error: 'Administrator privileges are required for native host PTY shells.',
+            });
+            return;
+          }
+          if (meta.ownedPtys.size >= 4) {
+            sendJson(ws, { type: 'pty:error', error: 'Maximum concurrent native PTY shells (4) reached.' });
+            return;
+          }
+          const cols = Math.max(20, Math.min(320, Number(msg.cols) || 80));
+          const rows = Math.max(6, Math.min(120, Number(msg.rows) || 24));
+          const cwd = typeof msg.cwd === 'string' ? msg.cwd : undefined;
+          void nativeHald
+            .ptySpawn(cols, rows, cwd)
+            .then(({ ptyId, pid }) => {
+              const unsub = nativeHald.onPtyEvent(ptyId, (ev) => {
+                if (ev.kind === 'output') {
+                  sendJson(ws, {
+                    type: 'pty:output',
+                    ptyId,
+                    data: ev.dataBase64,
+                    text: ev.text,
+                  });
+                } else {
+                  const clean = meta.ownedPtys.get(ptyId);
+                  meta.ownedPtys.delete(ptyId);
+                  if (clean) clean();
+                  sendJson(ws, { type: 'pty:exit', ptyId });
+                }
+              });
+              meta.ownedPtys.set(ptyId, unsub);
+              sendJson(ws, { type: 'pty:spawned', ptyId, pid, cols, rows });
+              appendAuditEvent({
+                actorUserId: meta.user.id,
+                actorUsername: meta.user.username,
+                category: 'admin',
+                action: 'pty.spawned',
+                detail: `Started native PTY #${ptyId} (pid=${pid}, ${cols}x${rows})`,
+                ip,
+              });
+            })
+            .catch((err) => {
+              sendJson(ws, {
+                type: 'pty:error',
+                error: err instanceof Error ? err.message : 'Unable to start native PTY.',
+              });
+            });
+          break;
+        }
+
+        case 'pty:input': {
+          if (meta.user.role !== 'admin') return;
+          if (!checkRateBucket(meta.ptyInputBucket, 120, 1000)) return;
+          const ptyId = Math.trunc(Number(msg.ptyId));
+          if (!meta.ownedPtys.has(ptyId)) return;
+          const isBase64 = Boolean(msg.isBase64);
+          const payload = typeof msg.data === 'string' ? msg.data : '';
+          if (!payload || payload.length > 16384) return;
+          void nativeHald.ptyInput(ptyId, payload, isBase64).catch(() => {});
+          break;
+        }
+
+        case 'pty:resize': {
+          if (meta.user.role !== 'admin') return;
+          const ptyId = Math.trunc(Number(msg.ptyId));
+          if (!meta.ownedPtys.has(ptyId)) return;
+          const cols = Math.max(20, Math.min(320, Number(msg.cols) || 80));
+          const rows = Math.max(6, Math.min(120, Number(msg.rows) || 24));
+          void nativeHald.ptyResize(ptyId, cols, rows).catch(() => {});
+          break;
+        }
+
+        case 'pty:close': {
+          const ptyId = Math.trunc(Number(msg.ptyId));
+          const unsub = meta.ownedPtys.get(ptyId);
+          if (unsub) {
+            meta.ownedPtys.delete(ptyId);
+            unsub();
+            void nativeHald.ptyClose(ptyId);
+          }
+          break;
+        }
+
         default:
           break;
       }
     });
 
     ws.on('close', () => {
+      for (const [ptyId, unsub] of meta.ownedPtys.entries()) {
+        unsub();
+        void nativeHald.ptyClose(ptyId);
+      }
+      meta.ownedPtys.clear();
       clientsBySocketId.delete(socketId);
       cleanupSocketRemoteSessions(socketId);
       broadcastPresence();

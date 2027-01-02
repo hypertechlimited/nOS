@@ -6,4 +6,7 @@ node_modules
 /.env*
 /session-store.db
 /data/
-
+native/nos-hald/nos-hald
+native/nos-hald/nos-hald-test
+native/nos-hald/**/*.o
+native/nos-hald/*.o
