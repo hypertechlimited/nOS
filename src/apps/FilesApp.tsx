@@ -971,7 +971,7 @@ export const FilesApp: React.FC<AppRuntimeProps> = ({
         {/* Search & Sort Bar */}
         {!trashView && (
           <div className="flex flex-wrap items-center gap-2 border-b border-[var(--nos-border)] px-3 py-1.5">
-            <div className="relative flex-1 min-w-[160px]">
+            <div className="relative flex-1 min-w-0 sm:min-w-[160px]">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--nos-muted)]" />
               <input
                 type="text"
@@ -1117,13 +1117,27 @@ export const FilesApp: React.FC<AppRuntimeProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={async () => {
-                          await vfsEmptyTrash(item.id);
-                          playSound('trash');
-                          refresh(cwd, true, query, deepSearch);
+                        onClick={() => {
+                          setConfirmConfig({
+                            title: `Delete "${item.name}" forever?`,
+                            description: 'This item will be permanently removed from Trash. This cannot be undone.',
+                            confirmLabel: 'Delete Forever',
+                            danger: true,
+                            onConfirm: async () => {
+                              try {
+                                await vfsEmptyTrash(item.id);
+                                playSound('trash');
+                                notify(`Permanently deleted "${item.name}".`, 'info', 'files');
+                                refresh(cwd, true, query, deepSearch);
+                              } catch (err) {
+                                notify(err instanceof Error ? err.message : 'Delete failed.', 'error', 'files');
+                              }
+                            },
+                          });
                         }}
-                        className="nos-btn nos-btn-danger py-1 px-2 text-[11px]"
+                        className="nos-btn nos-btn-danger min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 justify-center py-1.5 px-2.5 sm:py-1 sm:px-2 text-[11px]"
                         title="Delete forever"
+                        aria-label={`Delete ${item.name} forever`}
                       >
                         <Trash2 className="h-3 w-3" />
                       </button>

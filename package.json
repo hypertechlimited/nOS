@@ -11,12 +11,12 @@
     "preview": "NODE_ENV=production tsx server.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src server server.ts tests vite.config.ts",
-    "test": "tsx --test tests/core.test.ts tests/enhancements.test.ts tests/storeAndBrowser.test.ts tests/golden.test.ts tests/nativeBridge.test.ts",
+    "test": "tsx --test tests/core.test.ts tests/enhancements.test.ts tests/storeAndBrowser.test.ts tests/golden.test.ts tests/nativeBridge.test.ts tests/coreRefactor.test.ts",
     "test:e2e": "node tests/layout.e2e.mjs",
     "verify": "npm run typecheck && npm run lint && npm test && npm run build"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.5.0"
   },
   "dependencies": {
     "@breezystack/lamejs": "^1.2.7",
