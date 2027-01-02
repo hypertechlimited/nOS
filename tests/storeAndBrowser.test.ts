@@ -20,6 +20,16 @@ import {
   resolveBrowserInput,
 } from '../src/lib/browserUtils';
 import { nativeKernel } from '../src/services/kernel';
+import {
+  SEEDED_PWA_CATALOG,
+  buildWrappedPackageFromCatalogEntry,
+  mergePwaCatalog,
+  pwaCatalogSearchFilter,
+  resolvePwaManifestUrl,
+  resolvePwaStartUrl,
+  sanitizePwaCatalogDocument,
+  sanitizePwaCatalogEntry,
+} from '../src/services/pwaCatalog';
 
 test('store catalog covers Productivity, Utilities, Games, and Developer with valid HTML5 manifests', () => {
   const counts = getStoreCategoryCounts(STORE_APPLETS);
@@ -209,4 +219,83 @@ test('nativeKernel power profiles, idle hibernation, and bottleneck diagnostics 
   } finally {
     nativeKernel.setPowerProfile(prevProfile);
   }
+});
+
+test('PWA catalog seeds BrickFlow as a featured Games entry with valid capabilities', () => {
+  const brickflow = SEEDED_PWA_CATALOG.find((e) => e.id === 'pwa-brickflow');
+  assert.ok(brickflow, 'seeded BrickFlow entry must exist');
+  assert.equal(brickflow.category, 'Games');
+  assert.equal(brickflow.featured, true);
+  assert.equal(brickflow.embed, 'allow');
+  assert.ok(brickflow.url.startsWith('https://hypertechlimited.github.io/brickflow'));
+  assert.ok(brickflow.capabilities.length >= 1);
+  assert.equal(resolvePwaStartUrl(brickflow), 'https://hypertechlimited.github.io/brickflow/');
+  assert.equal(
+    resolvePwaManifestUrl(brickflow),
+    'https://hypertechlimited.github.io/manifest.webmanifest'
+  );
+});
+
+test('PWA catalog sanitizers reject unsafe schemes and unknown capabilities', () => {
+  assert.equal(sanitizePwaCatalogEntry(null), null);
+  assert.equal(sanitizePwaCatalogEntry({ name: 'X', url: 'javascript:alert(1)' }), null);
+  assert.equal(sanitizePwaCatalogEntry({ name: 'X', url: 'http://evil.example.com/' }), null);
+  assert.equal(sanitizePwaCatalogEntry({ url: 'https://example.com/' }), null);
+
+  const entry = sanitizePwaCatalogEntry({
+    name: 'Demo PWA',
+    url: 'https://demo.example.com/app',
+    capabilities: ['storage', 'bogus-cap', 'audio'],
+    accent: 'not-a-color',
+    embed: 'allow',
+  });
+  assert.ok(entry);
+  assert.equal(entry.id, 'pwa-demo-pwa');
+  assert.deepEqual(entry.capabilities, ['storage', 'audio']);
+  assert.equal(entry.accent, '#3b82f6');
+  assert.equal(entry.embed, 'allow');
+});
+
+test('PWA catalog document validation requires the v1 schema', () => {
+  assert.equal(sanitizePwaCatalogDocument({ schema: 'other/v9', entries: [] }), null);
+  assert.equal(sanitizePwaCatalogDocument({ schema: 'nos-pwa-catalog/v1' }), null);
+  const doc = sanitizePwaCatalogDocument({
+    schema: 'nos-pwa-catalog/v1',
+    name: 'Test Catalog',
+    entries: [
+      { name: 'Good', url: 'https://good.example.com/' },
+      { name: 'Bad', url: 'data:text/html;base64,x' },
+    ],
+  });
+  assert.ok(doc);
+  assert.equal(doc.entries.length, 1);
+  assert.equal(doc.entries[0].name, 'Good');
+});
+
+test('PWA catalog merge keeps seeds, lets remote win on conflict, and sorts featured first', () => {
+  const remote = sanitizePwaCatalogEntry({
+    id: 'pwa-brickflow',
+    name: 'Prism Break Remote',
+    url: 'https://remote.example.com/brickflow/',
+    capabilities: ['storage'],
+  });
+  assert.ok(remote);
+  const merged = mergePwaCatalog([remote]);
+  assert.equal(merged.length, SEEDED_PWA_CATALOG.length);
+  assert.equal(merged[0].id, 'pwa-brickflow');
+  assert.equal(merged[0].name, 'Prism Break Remote');
+
+  const searched = pwaCatalogSearchFilter(merged, 'prism');
+  assert.equal(searched.length, 1);
+  assert.equal(pwaCatalogSearchFilter(merged, 'prism', 'Games').length, 0);
+  assert.equal(pwaCatalogSearchFilter(merged, '', 'Utilities').length, 1);
+});
+
+test('PWA catalog entry converts to a url-mode WrappedPwaPackage for WebAppHost', () => {
+  const entry = SEEDED_PWA_CATALOG[0];
+  const pkg = buildWrappedPackageFromCatalogEntry(entry);
+  assert.equal(pkg.id, 'pwa-brickflow');
+  assert.equal(pkg.mode, 'url');
+  assert.equal(pkg.url, 'https://hypertechlimited.github.io/brickflow/');
+  assert.deepEqual(pkg.capabilities, entry.capabilities);
 });
