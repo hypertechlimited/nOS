@@ -169,11 +169,15 @@ export function createRateLimiter(opts: { windowMs: number; max: number; message
 }
 
 export function isHttpsRequest(req: Request): boolean {
-  const proto = req.get('x-forwarded-proto');
+  const forwardedProto =
+    typeof req.get === 'function'
+      ? req.get('x-forwarded-proto')
+      : (req.headers?.['x-forwarded-proto'] as string | string[] | undefined);
+  const proto = Array.isArray(forwardedProto) ? forwardedProto[0] : forwardedProto;
   if (proto) {
     return proto.split(',')[0].trim().toLowerCase() === 'https';
   }
-  return req.secure;
+  return Boolean(req.secure);
 }
 
 export function parseCookies(cookieHeader: string | undefined): Record<string, string> {
