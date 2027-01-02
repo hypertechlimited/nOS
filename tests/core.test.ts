@@ -1797,6 +1797,7 @@ import {
 import {
   generateNosSdkClientScript,
   handleNosSdkRequest,
+  resetNosSdkGate,
 } from '../src/services/nosSdk.ts';
 
 describe('Kore Native Modules: kore.net & kore.location', () => {
@@ -2060,6 +2061,59 @@ describe('Universal Dev SDK v2.1, nospkg/v2 Bundles & CLI', () => {
     );
     assert.equal(prompted, 1);
     assert.equal(consented.ok, true);
+
+    // H1: SandboxRpcGate is wired into the live dispatcher — oversized
+    // payloads and flooding apps are rejected before capability/dispatch.
+    resetNosSdkGate('gate-payload-app');
+    const oversized = await handleNosSdkRequest(
+      { jsonrpc: '2.0', id: 'g1', method: 'theme.get', params: { blob: 'x'.repeat(4096) } },
+      {
+        appId: 'gate-payload-app',
+        title: 'Gate Payload',
+        theme: 'liquid',
+        scheme: 'dark',
+        capabilities: [],
+        gateMaxPayloadBytes: 256,
+      }
+    );
+    assert.equal(oversized.ok, false);
+    assert.match(oversized.error || '', /exceeds cap/i);
+
+    resetNosSdkGate('gate-flood-app');
+    const floodCtx = {
+      appId: 'gate-flood-app',
+      title: 'Gate Flood',
+      theme: 'liquid',
+      scheme: 'dark' as const,
+      capabilities: [] as never[],
+      gateMaxRequestsPerMinute: 2,
+    };
+    const flood1 = await handleNosSdkRequest({ jsonrpc: '2.0', id: 'f1', method: 'theme.get' }, floodCtx);
+    const flood2 = await handleNosSdkRequest({ jsonrpc: '2.0', id: 'f2', method: 'theme.get' }, floodCtx);
+    const flood3 = await handleNosSdkRequest({ jsonrpc: '2.0', id: 'f3', method: 'theme.get' }, floodCtx);
+    assert.equal(flood1.ok, true);
+    assert.equal(flood2.ok, true);
+    assert.equal(flood3.ok, false);
+    assert.match(flood3.error || '', /per minute/i);
+    resetNosSdkGate('gate-flood-app');
+
+    // Origin allowlist: disallowed frame origin is denied at the gate.
+    resetNosSdkGate('gate-origin-app');
+    const badOrigin = await handleNosSdkRequest(
+      { jsonrpc: '2.0', id: 'o1', method: 'theme.get' },
+      {
+        appId: 'gate-origin-app',
+        title: 'Gate Origin',
+        theme: 'liquid',
+        scheme: 'dark',
+        capabilities: [],
+        gateAllowedOrigins: ['https://trusted.example'],
+        origin: 'https://evil.example',
+      }
+    );
+    assert.equal(badOrigin.ok, false);
+    assert.match(badOrigin.error || '', /not allowed/i);
+    resetNosSdkGate('gate-origin-app');
 
     // Web fallback driver operates cleanly without nOS host shell
     const webDriver = createWebFallbackDriver('unit-web');

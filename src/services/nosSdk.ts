@@ -14,8 +14,23 @@ import {
   type NosRiskLevel,
 } from '../sdk/index';
 import { generateNosCompatScript } from '../sdk/compat';
+import { SandboxRpcGate, type SandboxPolicy } from '../core/pluginSandbox';
 
 export { NOS_SDK_VERSION, NOS_RPC_VERSION };
+
+/**
+ * Shared traffic gate for every SDK bridge request. Enforces payload cap,
+ * per-app rate limit, and optional origin allowlist BEFORE capability
+ * checks and dispatch, so untrusted hosted/plugin apps cannot exhaust the
+ * host with oversized or flooding RPC traffic. Capability + consent
+ * enforcement remains in `handleNosSdkRequest` below.
+ */
+export const nosSdkGate = new SandboxRpcGate();
+
+/** Test/maintenance hook: clear per-app rate-limit windows. */
+export function resetNosSdkGate(pluginId?: string): void {
+  nosSdkGate.reset(pluginId);
+}
 
 export interface NosSdkBridgeRequest {
   __nosSdk?: true;
@@ -46,6 +61,12 @@ export interface NosSdkHostContext {
   scheme: 'light' | 'dark';
   capabilities: KernelCapability[];
   expectedNonce?: string;
+  /** Optional SandboxRpcGate traffic policy overrides (payload cap / rate limit / origins). */
+  gateMaxPayloadBytes?: number;
+  gateMaxRequestsPerMinute?: number;
+  gateAllowedOrigins?: string[];
+  /** Origin of the requesting frame when known (iframe postMessage hosts). */
+  origin?: string;
   pendingIntent?: NosLaunchIntent | null;
   notify?: (message: string, level?: 'info' | 'success' | 'warning' | 'error') => void;
   setTitle?: (title: string) => void;
@@ -398,6 +419,23 @@ export async function handleNosSdkRequest(
   }
 
   const { envelope, id, method, params, nonce } = normalized;
+
+  // 0. Traffic gate: payload cap + per-app rate limit + origin allowlist.
+  // Runs before nonce/capability/dispatch so abusive traffic is rejected
+  // cheaply and counted per appId.
+  const gatePolicy: SandboxPolicy = {
+    pluginId: ctx.appId,
+    grantedCapabilities: [],
+    allowedOrigins: ctx.gateAllowedOrigins,
+    maxPayloadBytes: ctx.gateMaxPayloadBytes,
+    maxRequestsPerMinute: ctx.gateMaxRequestsPerMinute,
+  };
+  const gateVerdict = nosSdkGate.checkTraffic(rawReq, gatePolicy, { origin: ctx.origin });
+  if (gateVerdict && !gateVerdict.ok) {
+    nativeKernel.recordSyscall('sys_cap_check', ctx.appId, { method, reason: gateVerdict.code }, 'denied', 0);
+    ctx.onLog?.({ dir: 'err', method, detail: `Gate denied (${gateVerdict.code}): ${gateVerdict.reason}` });
+    return formatBridgeReply(envelope, id, false, undefined, gateVerdict.reason);
+  }
 
   // Enforce session nonce when configured on the host bridge (allow handshake to establish/verify)
   if (ctx.expectedNonce && method !== 'sdk.handshake' && nonce && nonce !== ctx.expectedNonce) {
