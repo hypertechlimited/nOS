@@ -140,6 +140,62 @@ export class SandboxRpcGate {
     };
   }
 
+  /**
+   * Traffic-level gate for the unified SDK dispatcher, which speaks
+   * JSON-RPC 2.0 / `__nosSdk` envelopes rather than `nos-rpc-v1`.
+   * Enforces the same origin, payload-size, and rate-limit rules without
+   * requiring the legacy envelope; capability + consent checks stay in
+   * `handleNosSdkRequest`. Returns null when the traffic is admissible.
+   */
+  checkTraffic(
+    raw: unknown,
+    policy: SandboxPolicy,
+    opts?: { origin?: string; nowMs?: number }
+  ): SandboxValidationResult | null {
+    // 1. Origin allowlist (when supplied by the host, e.g. iframe postMessage)
+    if (policy.allowedOrigins && policy.allowedOrigins.length > 0 && opts?.origin !== undefined) {
+      if (!policy.allowedOrigins.includes(opts.origin)) {
+        return {
+          ok: false,
+          code: 'ORIGIN_DENIED',
+          reason: `Origin "${opts.origin}" is not allowed for plugin "${policy.pluginId}".`,
+        };
+      }
+    }
+
+    // 2. Payload size cap
+    const maxBytes = policy.maxPayloadBytes ?? DEFAULT_MAX_PAYLOAD_BYTES;
+    try {
+      const encodedLen = new TextEncoder().encode(JSON.stringify(raw) ?? '').byteLength;
+      if (encodedLen > maxBytes) {
+        return {
+          ok: false,
+          code: 'PAYLOAD_TOO_LARGE',
+          reason: `RPC payload (${encodedLen} bytes) exceeds cap of ${maxBytes} bytes.`,
+        };
+      }
+    } catch {
+      return { ok: false, code: 'INVALID_MESSAGE', reason: 'RPC payload is not JSON-serializable.' };
+    }
+
+    // 3. Sliding-window rate limit
+    const now = opts?.nowMs ?? Date.now();
+    const limit = policy.maxRequestsPerMinute ?? DEFAULT_MAX_RPM;
+    const prev = (this.timestamps.get(policy.pluginId) ?? []).filter((t) => now - t < WINDOW_MS);
+    if (prev.length >= limit) {
+      this.timestamps.set(policy.pluginId, prev);
+      return {
+        ok: false,
+        code: 'RATE_LIMITED',
+        reason: `Plugin "${policy.pluginId}" exceeded ${limit} RPC requests per minute.`,
+      };
+    }
+    prev.push(now);
+    this.timestamps.set(policy.pluginId, prev);
+
+    return null;
+  }
+
   reset(pluginId?: string): void {
     if (pluginId) this.timestamps.delete(pluginId);
     else this.timestamps.clear();
