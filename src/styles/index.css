@@ -367,6 +367,7 @@ body,
   color: var(--nos-text);
   font-family: var(--nos-font);
   -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .nos-desktop-root {
@@ -746,7 +747,11 @@ body,
   }
   .nos-topbar button,
   .nos-topbar a,
-  .nos-topbar input {
+  .nos-topbar input,
+  .nos-topbar select,
+  .nos-topbar textarea,
+  .nos-topbar [role="button"],
+  .nos-topbar [contenteditable="true"] {
     -webkit-app-region: no-drag;
   }
 }
@@ -1067,6 +1072,13 @@ body,
 ::view-transition-new(root) {
   animation-duration: 180ms;
   animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 1ms;
+  }
 }
 
 /* Native document printing: isolate active printable surface cleanly */

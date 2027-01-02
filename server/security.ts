@@ -80,7 +80,13 @@ export function securityHeaders(isProd: boolean) {
     res.setHeader('Content-Security-Policy', csp);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.setHeader('X-DNS-Prefetch-Control', 'off');
     res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(self)');
+
+    if (isProd && isHttpsRequest(_req)) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
 
     if (ENABLE_COI) {
       res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
@@ -101,11 +107,6 @@ export function csrfOriginGuard(req: Request, res: Response, next: NextFunction)
     return next();
   }
 
-  const customHeader = req.get('x-requested-with');
-  if (customHeader && (customHeader === 'nOS' || customHeader === 'XMLHttpRequest')) {
-    return next();
-  }
-
   const origin = req.get('origin');
   const expectedHost = (req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
   if (origin && expectedHost) {
@@ -114,9 +115,17 @@ export function csrfOriginGuard(req: Request, res: Response, next: NextFunction)
       if (originHost === expectedHost) {
         return next();
       }
+      res.status(403).json({ error: 'Cross-origin request blocked by CSRF guard.' });
+      return;
     } catch {
-      // Invalid Origin header falls through to 403
+      res.status(403).json({ error: 'Cross-origin request blocked by CSRF guard.' });
+      return;
     }
+  }
+
+  const customHeader = req.get('x-requested-with');
+  if (customHeader && (customHeader === 'nOS' || customHeader === 'XMLHttpRequest')) {
+    return next();
   }
 
   res.status(403).json({ error: 'Cross-origin request blocked by CSRF guard.' });
@@ -160,11 +169,15 @@ export function createRateLimiter(opts: { windowMs: number; max: number; message
 }
 
 export function isHttpsRequest(req: Request): boolean {
-  const proto = req.get('x-forwarded-proto');
+  const forwardedProto =
+    typeof req.get === 'function'
+      ? req.get('x-forwarded-proto')
+      : (req.headers?.['x-forwarded-proto'] as string | string[] | undefined);
+  const proto = Array.isArray(forwardedProto) ? forwardedProto[0] : forwardedProto;
   if (proto) {
     return proto.split(',')[0].trim().toLowerCase() === 'https';
   }
-  return req.secure;
+  return Boolean(req.secure);
 }
 
 export function parseCookies(cookieHeader: string | undefined): Record<string, string> {
