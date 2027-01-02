@@ -69,9 +69,9 @@ interface ControlCenterProps {
 }
 
 const GLASS_MODES: Array<{ id: GlassMode; label: string; opacity: number }> = [
-  { id: 'clear', label: 'Clear', opacity: 50 },
-  { id: 'balanced', label: 'Smooth', opacity: 75 },
-  { id: 'solid', label: 'Solid', opacity: 95 },
+  { id: 'clear', label: 'Clear', opacity: 72 },
+  { id: 'balanced', label: 'Smooth', opacity: 88 },
+  { id: 'solid', label: 'Solid', opacity: 97 },
 ];
 
 const QUICK_THEME_IDS: ThemeId[] = ['liquid', 'atelier', 'parchment', 'aurora', 'graphite', 'paper'];
@@ -147,7 +147,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
   const hapticEnabled = settings.mouse?.hapticFeedback !== false;
   const glassOpacity =
     settings.glassOpacity ??
-    (settings.glassMode === 'solid' ? 95 : settings.glassMode === 'clear' ? 50 : 75);
+    (settings.glassMode === 'solid' ? 97 : settings.glassMode === 'clear' ? 72 : 88);
 
   const tap = () => {
     if (hapticEnabled) triggerHaptic(10);
@@ -216,11 +216,11 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
   };
 
   const tileBase =
-    'group flex flex-col items-center justify-center gap-1.5 rounded-xl border px-1.5 py-2.5 text-center transition-[transform,background-color,border-color,color] duration-[var(--nos-spring-ms)] ease-[var(--nos-ease)] active:scale-95';
+    'group flex flex-col items-center justify-center gap-1.5 rounded-2xl border px-1.5 py-2.5 text-center shadow-[inset_0_1px_0_var(--nos-rim-highlight)] transition-[transform,background-color,border-color,color,box-shadow] duration-[var(--nos-spring-ms)] ease-[var(--nos-ease)] active:scale-95';
   const tileIdle =
-    'border-[var(--nos-border)] bg-[var(--nos-fill)] text-[var(--nos-muted)] hover:bg-[var(--nos-fill-hover)] hover:text-[var(--nos-text)]';
+    'border-[var(--nos-border)] bg-[var(--nos-card-bg)] text-[var(--nos-muted)] hover:border-[var(--nos-border-strong)] hover:bg-[var(--nos-card-hover-bg)] hover:text-[var(--nos-text)]';
   const tileActive =
-    'border-[var(--nos-primary)]/45 bg-[var(--nos-primary-soft)] text-[var(--nos-text)]';
+    'border-[var(--nos-primary)]/50 bg-[var(--nos-primary-soft)] text-[var(--nos-text)] shadow-[inset_0_1px_0_var(--nos-rim-highlight),0_6px_16px_rgba(var(--nos-glow-rgb),0.16)]';
 
   return (
     <div
@@ -475,7 +475,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
       </div>
 
       {/* Minimal Display & Audio Sliders */}
-      <div className="mt-3 space-y-2.5 rounded-xl border border-[var(--nos-border)] bg-[var(--nos-fill)] p-3">
+      <div className="nos-card-surface mt-3 space-y-2.5 rounded-2xl p-3">
         <div className="flex items-center gap-2.5">
           <button
             type="button"
@@ -530,8 +530,8 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
           <button
             type="button"
             onClick={() => {
-              const next = glassOpacity >= 88 ? 50 : glassOpacity <= 60 ? 75 : 95;
-              const nextMode: GlassMode = next >= 90 ? 'solid' : next <= 55 ? 'clear' : 'balanced';
+              const next = glassOpacity >= 92 ? 72 : glassOpacity <= 78 ? 88 : 97;
+              const nextMode: GlassMode = next >= 93 ? 'solid' : next <= 78 ? 'clear' : 'balanced';
               void onUpdateSettings({ glassMode: nextMode, glassOpacity: next });
             }}
             className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--nos-input-bg)] text-[var(--nos-primary)] hover:bg-[var(--nos-fill-hover)]"
@@ -547,7 +547,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
               step={1}
               value={glassOpacity}
               onChange={(val) => {
-                const mode: GlassMode = val >= 88 ? 'solid' : val <= 60 ? 'clear' : 'balanced';
+                const mode: GlassMode = val >= 92 ? 'solid' : val <= 78 ? 'clear' : 'balanced';
                 void onUpdateSettings({ glassOpacity: val, glassMode: mode });
               }}
               ariaLabel="Glass Opacity"
@@ -560,7 +560,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
       </div>
 
       {/* Minimal Theme & Glass Surface Row */}
-      <div className="mt-3 space-y-2 rounded-xl border border-[var(--nos-border)] bg-[var(--nos-fill)] p-3">
+      <div className="nos-card-surface mt-3 space-y-2 rounded-2xl p-3">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[10.5px] font-medium text-[var(--nos-muted)]">Theme</span>
           <div className="flex items-center gap-2" role="group" aria-label="Quick Theme Switcher">
@@ -644,7 +644,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
 
       {/* Live Now Playing Compact Strip (Only when active) */}
       {nowPlaying.active && (
-        <div className="mt-3 rounded-xl border border-[var(--nos-border)] bg-[var(--nos-fill)] p-3">
+        <div className="nos-ai-fluid-surface mt-3 rounded-2xl p-3">
           <div className="flex items-center gap-2">
             <button
               type="button"

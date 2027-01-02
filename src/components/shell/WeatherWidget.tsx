@@ -274,7 +274,7 @@ export const WeatherWidget: React.FC<WeatherWidgetProps> = ({
           <div className="mt-2.5 min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pr-0.5">
             {/* Location Picker Panel */}
             {pickerOpen && (
-              <div className="space-y-2 rounded-xl border border-[var(--nos-border)] bg-black/20 p-2.5">
+              <div className="nos-card-surface space-y-2 rounded-xl p-2.5">
                 <div className="flex items-center gap-1.5">
                   <div className="relative flex-1">
                     <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--nos-muted)]" />
@@ -397,7 +397,7 @@ export const WeatherWidget: React.FC<WeatherWidgetProps> = ({
 
                 {/* Metrics Row */}
                 <div className="grid grid-cols-3 gap-1.5">
-                  <div className="rounded-xl border border-[var(--nos-border)] bg-white/[0.04] p-2">
+                  <div className="nos-card-surface rounded-xl p-2">
                     <div className="flex items-center gap-1 text-[10px] text-[var(--nos-muted)]">
                       <Thermometer className="h-3 w-3" />
                       Feels
@@ -406,7 +406,7 @@ export const WeatherWidget: React.FC<WeatherWidgetProps> = ({
                       {formatTemp(forecast.current.feelsLike, true, forecast.unit)}
                     </div>
                   </div>
-                  <div className="rounded-xl border border-[var(--nos-border)] bg-white/[0.04] p-2">
+                  <div className="nos-card-surface rounded-xl p-2">
                     <div className="flex items-center gap-1 text-[10px] text-[var(--nos-muted)]">
                       <Droplets className="h-3 w-3" />
                       Humidity
@@ -415,7 +415,7 @@ export const WeatherWidget: React.FC<WeatherWidgetProps> = ({
                       {forecast.current.humidity}%
                     </div>
                   </div>
-                  <div className="rounded-xl border border-[var(--nos-border)] bg-white/[0.04] p-2">
+                  <div className="nos-card-surface rounded-xl p-2">
                     <div className="flex items-center gap-1 text-[10px] text-[var(--nos-muted)]">
                       <Wind className="h-3 w-3" />
                       Wind
@@ -440,8 +440,8 @@ export const WeatherWidget: React.FC<WeatherWidgetProps> = ({
                             key={h.time}
                             className={`flex min-w-[48px] shrink-0 flex-col items-center gap-1 rounded-xl border px-1.5 py-2 text-center ${
                               idx === 0
-                                ? 'border-[var(--nos-primary)]/40 bg-[var(--nos-primary)]/12'
-                                : 'border-[var(--nos-border)] bg-white/[0.03]'
+                                ? 'border-[var(--nos-primary)]/45 bg-[var(--nos-primary)]/14'
+                                : 'border-[var(--nos-border)] bg-[var(--nos-card-bg)]'
                             }`}
                           >
                             <span className="font-mono-tabular text-[10px] text-[var(--nos-muted)]">

@@ -89,7 +89,7 @@ export const OsSectionCard: React.FC<OsSectionCardProps> = ({
   className = '',
 }) => (
   <section
-    className={`space-y-3 rounded-2xl border border-[var(--nos-border)] bg-[var(--nos-fill)] p-4 ${className}`}
+    className={`nos-card-surface space-y-3 rounded-[var(--nos-radius-card,18px)] p-4 ${className}`}
   >
     {(title || subtitle || headerAction) && (
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -129,7 +129,7 @@ export const OsStatTile: React.FC<OsStatTileProps> = ({
   className = '',
 }) => (
   <div
-    className={`rounded-xl border border-[var(--nos-border)] bg-[var(--nos-input-bg)] px-4 py-3 ${className}`}
+    className={`nos-card-elevated rounded-xl px-4 py-3 ${className}`}
   >
     <div className="flex items-center justify-between gap-2">
       <span className="text-[11px] font-medium text-[var(--nos-muted)]">{label}</span>
@@ -187,7 +187,7 @@ export const OsEmptyState: React.FC<OsEmptyStateProps> = ({
   className = '',
 }) => (
   <div
-    className={`flex flex-col items-center justify-center gap-2 rounded-xl border border-[var(--nos-border)] bg-[var(--nos-input-bg)] px-4 py-8 text-center ${className}`}
+    className={`nos-card-elevated flex flex-col items-center justify-center gap-2 rounded-xl px-4 py-8 text-center ${className}`}
   >
     {icon && (
       <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--nos-border)] bg-[var(--nos-fill)] text-[var(--nos-muted)]">
@@ -217,7 +217,7 @@ export const OsRuleCard: React.FC<OsRuleCardProps> = ({
   antiPattern,
   category,
 }) => (
-  <div className="flex flex-col justify-between gap-2 rounded-xl border border-[var(--nos-border)] bg-[var(--nos-input-bg)] p-3.5">
+  <div className="nos-card-elevated flex flex-col justify-between gap-2 rounded-xl p-3.5">
     <div>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <span className="text-xs font-semibold text-[var(--nos-text)]">{title}</span>
@@ -259,8 +259,8 @@ export const OsTokenSwatch: React.FC<OsTokenSwatchProps> = ({
   return (
     <Tag
       {...(onClick ? { type: 'button' as const, onClick } : {})}
-      className={`flex items-center gap-2.5 rounded-xl border border-[var(--nos-border)] bg-[var(--nos-input-bg)] p-2.5 text-left ${
-        onClick ? 'cursor-pointer transition-colors hover:border-[var(--nos-border-strong)] hover:bg-[var(--nos-fill-hover)]' : ''
+      className={`nos-card-elevated flex items-center gap-2.5 rounded-xl p-2.5 text-left ${
+        onClick ? 'cursor-pointer transition-colors hover:border-[var(--nos-border-strong)] hover:bg-[var(--nos-card-hover-bg)]' : ''
       }`}
     >
       <span

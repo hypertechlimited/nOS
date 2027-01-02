@@ -40,6 +40,8 @@ import {
   type AtomProjectTemplate,
   type VirtualProjectFile,
 } from './atomProjects';
+import { searchProjectFiles, STUDIO_EXTENSION_REGISTRY } from './studioExtensions';
+import { buildDefaultEcosystemManifest } from '../../core/ecosystemManifest';
 
 export interface RpcLogEntry {
   ts: number;
@@ -67,7 +69,7 @@ interface AtomWorkspaceProps {
 }
 
 type RightPaneMode = 'preview' | 'split' | 'none';
-type BottomDockTab = 'console' | 'problems' | 'terminal';
+type BottomDockTab = 'console' | 'problems' | 'search' | 'extensions' | 'terminal';
 type SidebarTab = 'project' | 'vfs';
 
 function fileIconColor(path: string): string {
@@ -145,6 +147,7 @@ export const AtomWorkspace: React.FC<AtomWorkspaceProps> = ({
 
   // Embedded terminal runner
   const [termInput, setTermInput] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
   const [termLines, setTermLines] = useState<Array<{ kind: 'in' | 'out' | 'err'; text: string }>>([
     { kind: 'out', text: 'nOS Studio Shell — type "help" for available commands.' },
   ]);
@@ -256,6 +259,43 @@ export const AtomWorkspace: React.FC<AtomWorkspaceProps> = ({
   }, [allProblems, activeFile]);
 
   const dirtyCount = useMemo(() => files.filter((f) => f.dirty).length, [files]);
+  const searchHits = useMemo(() => searchProjectFiles(files, searchQuery), [files, searchQuery]);
+
+  const saveAllFiles = useCallback(async () => {
+    const dirty = files.filter((f) => f.dirty);
+    if (dirty.length === 0) {
+      notify('All workspace files are already saved.', 'info');
+      return;
+    }
+    for (const f of dirty) {
+      if (f.vfsPath) {
+        try {
+          await vfsWriteText(f.vfsPath, f.content);
+        } catch (err) {
+          notify(err instanceof Error ? err.message : `Failed saving ${f.vfsPath}`, 'error');
+          return;
+        }
+      }
+    }
+    onFilesChange(files.map((f) => ({ ...f, dirty: false })));
+    onRunPreview();
+    notify(`Saved ${dirty.length} modified file(s).`, 'success');
+  }, [files, onFilesChange, onRunPreview, notify]);
+
+  const generateEcosystemManifestFile = useCallback(() => {
+    const manifestName = 'nos.app.json';
+    const existing = files.find((f) => f.path === manifestName);
+    if (existing) {
+      openFileTab(manifestName);
+      notify('Opened existing nos.app.json manifest.', 'info');
+      return;
+    }
+    const tpl = ATOM_PROJECT_TEMPLATES.find((t) => t.id === activeTemplateId) || ATOM_PROJECT_TEMPLATES[0];
+    const doc = buildDefaultEcosystemManifest(tpl.id, tpl.name, '1.0.0');
+    onFilesChange([...files, { path: manifestName, content: JSON.stringify(doc, null, 2), dirty: true }]);
+    openFileTab(manifestName);
+    notify('Generated universal nos.app.json manifest (nos-app-v2).', 'success');
+  }, [files, activeTemplateId, onFilesChange, openFileTab, notify]);
 
   const updateFileContent = useCallback(
     (path: string, content: string) => {
@@ -383,12 +423,16 @@ export const AtomWorkspace: React.FC<AtomWorkspaceProps> = ({
       { id: 'cmd:tree', kind: 'Cmd' as const, label: 'Toggle Tree View', detail: 'Show / hide left sidebar', action: () => setSidebarOpen((v) => !v) },
       { id: 'cmd:dock', kind: 'Cmd' as const, label: 'Toggle Bottom Dock', detail: 'Console, Problems, Terminal', action: () => setBottomOpen((v) => !v) },
       { id: 'cmd:fmt', kind: 'Cmd' as const, label: 'Format JSON', detail: 'Pretty-print active JSON', action: handleFormatActive },
+      { id: 'cmd:saveall', kind: 'Cmd' as const, label: 'Save All Files', detail: 'Persist all modified tabs', action: () => void saveAllFiles() },
+      { id: 'cmd:search', kind: 'Cmd' as const, label: 'Search Across Project', detail: 'Open multi-file search tab', action: () => { setBottomOpen(true); setBottomTab('search'); } },
+      { id: 'cmd:ext', kind: 'Cmd' as const, label: 'Open Extensions & LSP Bridge', detail: 'Inspect native & built-in adapters', action: () => { setBottomOpen(true); setBottomTab('extensions'); } },
+      { id: 'cmd:manifest', kind: 'Cmd' as const, label: 'Generate nos.app.json', detail: 'Add universal ecosystem manifest', action: generateEcosystemManifestFile },
       { id: 'cmd:export', kind: 'Cmd' as const, label: 'Export .nospkg', detail: 'Download installable package', action: onExportPkg },
     ];
     const all = [...fileItems, ...cmdItems];
     if (!q) return all;
     return all.filter((item) => item.label.toLowerCase().includes(q) || item.detail.toLowerCase().includes(q));
-  }, [paletteQuery, files, langOverrides, openFileTab, handleNewFile, onRunPreview, handleFormatActive, onExportPkg]);
+  }, [paletteQuery, files, langOverrides, openFileTab, handleNewFile, onRunPreview, handleFormatActive, saveAllFiles, generateEcosystemManifestFile, onExportPkg]);
 
   // Embedded terminal command runner
   const runTerminalCommand = async (raw: string) => {
@@ -813,8 +857,26 @@ export const AtomWorkspace: React.FC<AtomWorkspaceProps> = ({
                   </button>
                   <button
                     type="button"
+                    onClick={() => setBottomTab('search')}
+                    className={`flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium whitespace-nowrap ${
+                      bottomTab === 'search' ? 'bg-[var(--nos-primary)]/18 text-[var(--nos-primary)]' : 'text-[var(--nos-muted)]'
+                    }`}
+                  >
+                    <Search className="h-3 w-3" /> Search
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBottomTab('extensions')}
+                    className={`flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium whitespace-nowrap ${
+                      bottomTab === 'extensions' ? 'bg-[var(--nos-primary)]/18 text-[var(--nos-primary)]' : 'text-[var(--nos-muted)]'
+                    }`}
+                  >
+                    Extensions ({STUDIO_EXTENSION_REGISTRY.length})
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setBottomTab('terminal')}
-                    className={`flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium ${
+                    className={`flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium whitespace-nowrap ${
                       bottomTab === 'terminal' ? 'bg-[var(--nos-primary)]/18 text-[var(--nos-primary)]' : 'text-[var(--nos-muted)]'
                     }`}
                   >
@@ -883,6 +945,76 @@ export const AtomWorkspace: React.FC<AtomWorkspaceProps> = ({
                       ))}
                     </div>
                   )
+                )}
+
+                {bottomTab === 'search' && (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Search text across all project files…"
+                        className="w-full rounded-md border border-[var(--nos-border)] bg-[var(--nos-input-bg)] px-2 py-1 text-[10.5px] text-[var(--nos-text)] outline-none focus:border-[var(--nos-primary)]"
+                      />
+                      <span className="shrink-0 text-[10px] text-[var(--nos-muted)]">
+                        {searchHits.length} hit{searchHits.length === 1 ? '' : 's'}
+                      </span>
+                    </div>
+                    {searchQuery.trim() && searchHits.length === 0 ? (
+                      <div className="text-[var(--nos-muted)]">No matches found for &ldquo;{searchQuery}&rdquo;.</div>
+                    ) : (
+                      <div className="space-y-0.5">
+                        {searchHits.map((hit, idx) => (
+                          <button
+                            key={`${hit.path}:${hit.line}:${idx}`}
+                            type="button"
+                            onClick={() => {
+                              openFileTab(hit.path);
+                              setJumpRequest({ line: hit.line, nonce: Date.now() });
+                            }}
+                            className="flex w-full items-center gap-2 rounded px-1.5 py-0.5 text-left hover:bg-[var(--nos-fill-hover)]"
+                          >
+                            <span className="shrink-0 font-medium text-[var(--nos-primary)]">
+                              {hit.path}:{hit.line}
+                            </span>
+                            <span className="truncate text-[var(--nos-muted)]">{hit.preview}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {bottomTab === 'extensions' && (
+                  <div className="grid gap-1.5 sm:grid-cols-2">
+                    {STUDIO_EXTENSION_REGISTRY.map((ext) => (
+                      <div
+                        key={ext.id}
+                        className="rounded-lg border border-[var(--nos-border)] bg-[var(--nos-input-bg)] px-2.5 py-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate font-sans text-[11px] font-semibold text-[var(--nos-text)]">
+                            {ext.name}
+                          </span>
+                          <span
+                            className={`shrink-0 text-[9.5px] font-medium ${
+                              ext.status === 'built-in'
+                                ? 'text-[var(--nos-text-success)]'
+                                : ext.status === 'ready-native'
+                                  ? 'text-[var(--nos-text-info)]'
+                                  : 'text-[var(--nos-muted)]'
+                            }`}
+                          >
+                            {ext.status}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 truncate font-sans text-[10px] text-[var(--nos-muted)]">
+                          {ext.transport} · {ext.languages.join(', ')}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 )}
 
                 {bottomTab === 'terminal' && (

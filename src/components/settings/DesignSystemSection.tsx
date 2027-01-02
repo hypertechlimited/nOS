@@ -10,7 +10,8 @@ import {
   Sparkles,
   Type,
 } from 'lucide-react';
-import { buildSystemColorTokens, type TonalStop } from '../../lib/colorTokens';
+import { buildChartTokens } from '../../lib/chartTokens';
+import { auditAllThemeTokens, buildSystemColorTokens, type TonalStop } from '../../lib/colorTokens';
 import {
   RADIUS_HIERARCHY,
   SPACING_SCALE,
@@ -27,7 +28,7 @@ import {
   type MotionExpression,
 } from '../../lib/physics';
 import type { SeedPalette } from '../../lib/colorExtract';
-import type { UserSettings } from '../../types/os';
+import type { UiDensity, UserSettings } from '../../types/os';
 import { ExpressiveCard, OsSegmented, SpringButton } from '../ui/ExpressiveControls';
 import {
   OsBadge,
@@ -75,6 +76,28 @@ export const DesignSystemSection: React.FC<DesignSystemSectionProps> = ({
         emotion,
       }),
     [settings.theme, activeSeedHex, settings.accessibility?.highContrast, emotion]
+  );
+
+  const chartTokens = useMemo(
+    () =>
+      buildChartTokens({
+        theme: settings.theme,
+        seedHex: activeSeedHex,
+        highContrast: Boolean(settings.accessibility?.highContrast),
+      }),
+    [settings.theme, activeSeedHex, settings.accessibility?.highContrast]
+  );
+
+  const density: UiDensity = settings.density || 'default';
+  const densityMeta: Record<UiDensity, { label: string; rowH: string; controlH: string; note: string }> = {
+    compact: { label: 'Compact', rowH: '30px', controlH: '30px', note: 'High-density IDEs & data tables' },
+    default: { label: 'Default', rowH: '36px', controlH: '36px', note: 'Balanced desktop rhythm' },
+    comfortable: { label: 'Relaxed', rowH: '44px', controlH: '44px', note: 'Generous touch & reading cadence' },
+  };
+
+  const themeAudit = useMemo(
+    () => auditAllThemeTokens(Boolean(settings.accessibility?.highContrast)),
+    [settings.accessibility?.highContrast]
   );
 
   const visibleRules = useMemo(
@@ -132,6 +155,42 @@ export const DesignSystemSection: React.FC<DesignSystemSectionProps> = ({
           statusLabel="FLUID"
         />
       </div>
+
+      {/* Adaptive Density Controls */}
+      <OsSectionCard
+        title="Adaptive Density & Control Sizing"
+        subtitle="Scale row heights, control cadence, and spacing multipliers globally across desktop and tablet (mobile enforces a 44px touch floor)."
+        badge={
+          <OsBadge tone="info">
+            <Ruler className="h-3 w-3" /> {densityMeta[density].label}
+          </OsBadge>
+        }
+      >
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="w-full sm:w-72">
+            <OsSegmented<UiDensity>
+              size="sm"
+              value={density}
+              reducedMotion={settings.reducedMotion}
+              onChange={(next) => void updateSettings({ density: next })}
+              options={[
+                { id: 'compact', label: 'Compact' },
+                { id: 'default', label: 'Default' },
+                { id: 'comfortable', label: 'Relaxed' },
+              ]}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-[11px]">
+            <span className="font-mono-tabular text-[var(--nos-text)]">
+              --nos-row-h: <span className="text-[var(--nos-primary)]">{densityMeta[density].rowH}</span>
+            </span>
+            <span className="font-mono-tabular text-[var(--nos-text)]">
+              --nos-control-h: <span className="text-[var(--nos-primary)]">{densityMeta[density].controlH}</span>
+            </span>
+            <span className="text-[var(--nos-muted)]">{densityMeta[density].note}</span>
+          </div>
+        </div>
+      </OsSectionCard>
 
       {/* Spacing Scale & Concentric Radius Geometry */}
       <OsSectionCard
@@ -299,7 +358,7 @@ export const DesignSystemSection: React.FC<DesignSystemSectionProps> = ({
         subtitle="Phased engineering roadmap tracking what nOS lacked, changes applied now, and upcoming enforcement layers."
         badge={
           <OsBadge tone="accent">
-            <Compass className="h-3 w-3" /> 4-Phase Plan
+            <Compass className="h-3 w-3" /> {SYSTEM_DESIGN_GAP_PLAN.length}-Phase Plan
           </OsBadge>
         }
       >
@@ -403,6 +462,155 @@ export const DesignSystemSection: React.FC<DesignSystemSectionProps> = ({
           <OsTokenSwatch name="Info" hex={tokens.semantic.info} note={tokens.semantic.infoText} />
           <OsTokenSwatch name="Warning" hex={tokens.semantic.warning} note={tokens.semantic.warningText} />
           <OsTokenSwatch name="Danger" hex={tokens.semantic.danger} note={tokens.semantic.dangerText} />
+        </div>
+
+        <div className="space-y-2 border-t border-[var(--nos-border)] pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--nos-muted)]">
+              Semantic Color Roles
+            </span>
+            <span className="font-mono-tabular text-[10.5px] text-[var(--nos-muted)]">
+              Muted {tokens.wcag.mutedOnSurface}:1 · Container {tokens.wcag.onPrimaryContainer}:1 · Inverse {tokens.wcag.inverseOnInverse}:1
+            </span>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            <div
+              className="rounded-xl border border-[var(--nos-border)] p-3"
+              style={{ background: tokens.roles.primaryContainer, color: tokens.roles.onPrimaryContainer }}
+            >
+              <div className="text-[11px] font-semibold">Primary Container</div>
+              <div className="font-mono-tabular mt-0.5 text-[10px] opacity-85">
+                {tokens.wcag.onPrimaryContainer}:1 contrast
+              </div>
+            </div>
+            <div
+              className="rounded-xl border border-[var(--nos-border)] p-3"
+              style={{ background: tokens.roles.secondaryContainer, color: tokens.roles.onSecondaryContainer }}
+            >
+              <div className="text-[11px] font-semibold">Secondary Container</div>
+              <div className="font-mono-tabular mt-0.5 text-[10px] opacity-85">
+                {tokens.roles.onSecondaryContainer.toUpperCase()}
+              </div>
+            </div>
+            <div
+              className="rounded-xl border border-[var(--nos-border)] p-3"
+              style={{ background: tokens.surfaces.s2, color: tokens.roles.onSurfaceMuted }}
+            >
+              <div className="text-[11px] font-semibold">Muted On-Surface</div>
+              <div className="font-mono-tabular mt-0.5 text-[10px]">
+                {tokens.wcag.mutedOnSurface}:1 vs S2
+              </div>
+            </div>
+            <div
+              className="rounded-xl border border-[var(--nos-border)] p-3"
+              style={{ background: tokens.roles.inverseSurface, color: tokens.roles.inverseOnSurface }}
+            >
+              <div className="text-[11px] font-semibold">Inverse HUD Surface</div>
+              <div className="font-mono-tabular mt-0.5 text-[10px] opacity-85">
+                {tokens.wcag.inverseOnInverse}:1 AAA
+              </div>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto pt-1">
+            <table className="w-full text-left text-[11px]">
+              <thead>
+                <tr className="border-b border-[var(--nos-border)] text-[var(--nos-muted)]">
+                  <th className="py-1.5 pr-3 font-medium">Theme</th>
+                  <th className="py-1.5 pr-3 font-medium">Text/S1</th>
+                  <th className="py-1.5 pr-3 font-medium">Muted/S2</th>
+                  <th className="py-1.5 pr-3 font-medium">Primary FG</th>
+                  <th className="py-1.5 pr-3 font-medium">Container</th>
+                  <th className="py-1.5 font-medium">Audit</th>
+                </tr>
+              </thead>
+              <tbody className="font-mono-tabular">
+                {themeAudit.map((row) => (
+                  <tr key={row.theme} className="border-b border-[var(--nos-border)]/60">
+                    <td className="py-1.5 pr-3 font-sans font-medium capitalize text-[var(--nos-text)]">
+                      {row.theme}
+                    </td>
+                    <td className="py-1.5 pr-3 text-[var(--nos-text)]">{row.textOnSurface}:1</td>
+                    <td className="py-1.5 pr-3 text-[var(--nos-text)]">{row.mutedOnSurface}:1</td>
+                    <td className="py-1.5 pr-3 text-[var(--nos-text)]">{row.primaryFgOnPrimary}:1</td>
+                    <td className="py-1.5 pr-3 text-[var(--nos-text)]">{row.onPrimaryContainer}:1</td>
+                    <td
+                      className={`py-1.5 font-sans font-semibold ${
+                        row.passAllAA ? 'text-[var(--nos-text-success)]' : 'text-[var(--nos-text-warning)]'
+                      }`}
+                    >
+                      {row.passAllAA ? 'AA Pass' : 'Review'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Unified Chart Token Contract Preview */}
+        <div className="space-y-2.5 border-t border-[var(--nos-border)] pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--nos-muted)]">
+              Unified Chart &amp; Telemetry Token Contract
+            </span>
+            <span className="font-mono-tabular text-[10.5px] text-[var(--nos-muted)]">
+              Grid {chartTokens.gridDasharray} · Axis {chartTokens.axisFontSizePx}px · Area {Math.round(chartTokens.areaTopOpacity * 100)}%→{Math.round(chartTokens.areaBottomOpacity * 100)}%
+            </span>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6">
+            {chartTokens.series.map((color, idx) => (
+              <div
+                key={chartTokens.seriesLabels[idx]}
+                className="rounded-xl border border-[var(--nos-border)] bg-[var(--nos-input-bg)] p-2.5"
+              >
+                <div
+                  className="h-5 w-full rounded-md border border-black/10"
+                  style={{ backgroundColor: color }}
+                />
+                <div className="mt-1.5 text-[10.5px] font-semibold text-[var(--nos-text)]">
+                  {chartTokens.seriesLabels[idx]}
+                </div>
+                <div className="font-mono-tabular text-[9.5px] text-[var(--nos-muted)]">
+                  {color.toUpperCase()}
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex-1 rounded-xl border border-[var(--nos-border)] bg-[var(--nos-input-bg)] px-3 py-2">
+              <div className="flex items-center gap-2 text-[10.5px] text-[var(--nos-muted)]">
+                <span className="font-medium">Hairline Grid</span>
+                <svg className="h-2 flex-1" aria-hidden="true">
+                  <line
+                    x1="0"
+                    x2="100%"
+                    y1="4"
+                    y2="4"
+                    stroke={chartTokens.gridStroke}
+                    strokeWidth="1"
+                    strokeDasharray={chartTokens.gridDasharray}
+                  />
+                </svg>
+                <span className="font-mono-tabular text-[10px]" style={{ color: chartTokens.axisTextColor }}>
+                  10:00 · 14:00
+                </span>
+              </div>
+            </div>
+            <div
+              className="rounded-xl border px-3 py-2 text-[11px] shadow-sm"
+              style={{
+                backgroundColor: chartTokens.tooltipBg,
+                borderColor: chartTokens.tooltipBorder,
+                color: chartTokens.tooltipText,
+              }}
+            >
+              <span className="font-mono-tabular font-semibold">Tooltip Surface</span>{' '}
+              <span className="font-mono-tabular text-[10px]" style={{ color: chartTokens.tooltipMuted }}>
+                · Inverse HUD
+              </span>
+            </div>
+          </div>
         </div>
       </OsSectionCard>
 

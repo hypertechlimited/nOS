@@ -83,7 +83,7 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({
                         className={`nos-card-spring group flex flex-col overflow-hidden rounded-2xl border p-2 text-left transition-colors ${
                           active
                             ? 'border-[var(--nos-primary)] bg-[var(--nos-primary-soft)] shadow-[0_8px_24px_rgba(var(--nos-glow-rgb),0.16)]'
-                            : 'border-[var(--nos-border)] bg-[var(--nos-fill)] hover:border-[var(--nos-border-strong)] hover:bg-[var(--nos-fill-hover)]'
+                            : 'border-[var(--nos-border)] bg-[var(--nos-card-elevated)] hover:border-[var(--nos-border-strong)] hover:bg-[var(--nos-card-hover-bg)]'
                         }`}
                       >
                         {/* Miniature desktop canvas preview */}
@@ -329,7 +329,7 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({
       {/* Glass Transparency Presets & Continuous Slider */}
       <OsSectionCard
         title="Glass Transparency & Blur"
-        subtitle="Clear (50%), Smooth (75%), Solid (95%), or dial exact opacity and blur with sliders."
+        subtitle="Clear (72%), Smooth (88%), Solid (97%), or dial exact opacity and blur with sliders."
         headerAction={
           <span className="font-mono-tabular text-xs font-medium text-[var(--nos-text)]">
             {settings.glassOpacity ?? GLASS_OPACITY_BY_MODE[settings.glassMode]}% opaque
@@ -347,9 +347,9 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({
             })
           }
           options={[
-            { id: 'clear', label: 'Clear · 50%' },
-            { id: 'balanced', label: 'Smooth · 75%' },
-            { id: 'solid', label: 'Solid · 95%' },
+            { id: 'clear', label: 'Clear · 72%' },
+            { id: 'balanced', label: 'Smooth · 88%' },
+            { id: 'solid', label: 'Solid · 97%' },
           ]}
         />
 
@@ -366,7 +366,7 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({
             step={1}
             value={settings.glassOpacity ?? GLASS_OPACITY_BY_MODE[settings.glassMode]}
             onChange={(val) => {
-              const mode: GlassMode = val >= 88 ? 'solid' : val <= 60 ? 'clear' : 'balanced';
+              const mode: GlassMode = val >= 92 ? 'solid' : val <= 78 ? 'clear' : 'balanced';
               void updateSettings({ glassOpacity: val, glassMode: mode });
             }}
             ariaLabel="Surface Opacity"

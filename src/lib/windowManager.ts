@@ -31,9 +31,9 @@ export const Z_COMPACT_THRESHOLD = 500;
 const SESSION_SCHEMA_VERSION = 1;
 
 export const GLASS_OPACITY_BY_MODE: Record<'clear' | 'balanced' | 'solid', number> = {
-  clear: 50,
-  balanced: 75,
-  solid: 95,
+  clear: 72,
+  balanced: 88,
+  solid: 97,
 };
 
 export function clampGlassOpacity(val: unknown): number | undefined {

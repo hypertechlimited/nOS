@@ -1,13 +1,18 @@
 [package]
 name = "nos-desktop"
 version = "2.0.0"
-description = "nOS native desktop runtime (Tauri v2 + Rust IPC bridge)"
+description = "nOS native desktop runtime (Tauri v2 + async tokio + streaming PTY channels + optional zbus D-Bus)"
 edition = "2021"
 license = "BSD-2-Clause"
 
 [lib]
 name = "nos_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+default = []
+# Enable native Linux D-Bus integration (NetworkManager, BlueZ, UPower, PipeWire, xdg-desktop-portal)
+dbus = ["dep:zbus"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -17,6 +22,8 @@ tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sysinfo = "0.33"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "io-util", "net", "macros", "process"] }
+zbus = { version = "5", optional = true, default-features = false, features = ["tokio"] }
 
 [profile.release]
 codegen-units = 1

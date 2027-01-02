@@ -8,6 +8,7 @@ import {
   Keyboard,
   Lock,
   LogOut,
+  MoreHorizontal,
   Music2,
   Pause,
   Play,
@@ -45,8 +46,11 @@ import { BatteryWidget } from '../BatteryWidget';
 import { ClockPanel } from './ClockPanel';
 import { ControlCenter } from './ControlCenter';
 import { MacMenuBar, type MacMenuId } from './MacMenuBar';
+import { MobileOverflowSheet } from './MobileOverflowSheet';
+import { PWAInstallButton } from './PWAInstallButton';
 import { PrivacyIndicators } from './PrivacyIndicators';
 import { WeatherWidget } from './WeatherWidget';
+import { OsIcon } from '../ui/OsIcon';
 
 interface TopBarProps {
   user: PublicUser;
@@ -143,6 +147,11 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [avConfig, setAvConfig] = useState(() => antivirusService.getConfig());
   const [lastThreats, setLastThreats] = useState(() => antivirusService.getScanHistory()[0]?.threatsFound ?? 0);
   const [incomingHandoff, setIncomingHandoff] = useState(() => continuityService.getIncomingHandoff());
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+
+  useEffect(() => {
+    if (!isMobile && mobileDrawerOpen) setMobileDrawerOpen(false);
+  }, [isMobile, mobileDrawerOpen]);
 
   useEffect(() => {
     const u1 = timerService.subscribe(() => setTimerState(timerService.getState()));
@@ -179,17 +188,18 @@ export const TopBar: React.FC<TopBarProps> = ({
   }
 
   return (
-    <header className="nos-topbar nos-glass-strong fixed inset-x-0 top-0 z-50 flex items-center justify-between gap-2 border-x-0 border-t-0 px-2.5 sm:px-3">
+    <>
+    <header className="nos-topbar nos-glass-strong fixed inset-x-0 top-0 z-50 flex items-center justify-between gap-2 border-x-0 border-t-0 px-2 sm:px-3">
       {/* Left Zone: Brand + Active App + macOS Style Menus */}
       <div className="flex min-w-0 items-center gap-1.5">
         {isMobile && focusedWindow && !focusedWindow.minimized ? (
           <button
             type="button"
             onClick={() => onMinimizeWindow(focusedWindow.id)}
-            className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-xs font-medium hover:bg-white/10"
+            className="flex min-h-[44px] shrink-0 items-center gap-1 whitespace-nowrap rounded-xl px-2.5 text-xs font-medium text-[var(--nos-text)] transition-colors hover:bg-[var(--nos-fill-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nos-focus-ring)] md:h-7 md:min-h-0 md:rounded-lg md:px-2"
           >
-            <ChevronLeft className="h-4 w-4" />
-            Home
+            <OsIcon icon={ChevronLeft} size="md" />
+            <span>Home</span>
           </button>
         ) : (
           <button
@@ -198,7 +208,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               e.stopPropagation();
               onOpenAbout();
             }}
-            className="flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-1.5 text-xs font-semibold tracking-tight transition-colors hover:bg-[var(--nos-fill-hover)] select-none"
+            className="flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-2 text-xs font-semibold tracking-tight transition-colors hover:bg-[var(--nos-fill-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nos-focus-ring)] select-none md:h-7 md:min-h-0 md:rounded-lg md:px-1.5"
             title="About nOS"
           >
             <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
@@ -309,7 +319,9 @@ export const TopBar: React.FC<TopBarProps> = ({
             </button>
           </div>
         )}
-        <PrivacyIndicators onOpenApp={onOpenApp} />
+        <div className="hidden md:flex items-center">
+          <PrivacyIndicators onOpenApp={onOpenApp} />
+        </div>
         {nowPlaying.active && (
           <div className="hidden md:flex h-7 items-center gap-1 rounded-lg border border-[var(--nos-border)] bg-[var(--nos-fill)] pl-1.5 pr-1 text-[11px] transition-colors hover:bg-[var(--nos-fill-hover)]">
             <button
@@ -340,7 +352,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button
           type="button"
           onClick={() => onOpenApp('security', { tab: lastThreats > 0 ? 'antivirus' : 'overview' })}
-          className="relative flex h-7 w-7 items-center justify-center rounded-lg text-[var(--nos-muted)] transition-colors hover:bg-[var(--nos-fill-hover)] hover:text-[var(--nos-text)]"
+          className="relative hidden md:flex h-7 w-7 items-center justify-center rounded-lg text-[var(--nos-muted)] transition-colors hover:bg-[var(--nos-fill-hover)] hover:text-[var(--nos-text)]"
           title={
             lastThreats > 0
               ? `Security Guard (${lastThreats} alert(s) found)`
@@ -350,16 +362,22 @@ export const TopBar: React.FC<TopBarProps> = ({
           }
           aria-label="Open Hybrid Security Guard"
         >
-          <ShieldCheck
-            className={`h-3.5 w-3.5 ${
+          <OsIcon
+            icon={ShieldCheck}
+            size="sm"
+            className={
               lastThreats > 0
                 ? 'text-[var(--nos-text-danger)]'
                 : avConfig.webShieldEnabled
                   ? 'text-[var(--nos-text-success)]'
                   : 'text-[var(--nos-text-warning)]'
-            }`}
+            }
           />
         </button>
+
+        {!isStandalone && (
+          <PWAInstallButton compact className="hidden lg:inline-flex h-7 rounded-lg" />
+        )}
 
         <button
           type="button"
@@ -367,13 +385,14 @@ export const TopBar: React.FC<TopBarProps> = ({
             e.stopPropagation();
             onOpenPalette();
           }}
-          className="flex h-7 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--nos-border)] bg-[var(--nos-fill)] px-2 text-[11px] text-[var(--nos-muted)] transition-[transform,background-color,color] duration-150 hover:bg-[var(--nos-fill-hover)] hover:text-[var(--nos-text)] active:scale-95 sm:px-2.5"
+          className="flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-transparent text-[11px] text-[var(--nos-muted)] transition-[transform,background-color,color] duration-150 hover:bg-[var(--nos-fill-hover)] hover:text-[var(--nos-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nos-focus-ring)] active:scale-95 md:h-7 md:min-h-0 md:min-w-0 md:rounded-lg md:border-[var(--nos-border)] md:bg-[var(--nos-fill)] md:px-2.5"
           title="Spotlight Search (Ctrl/Cmd + K)"
           aria-label="Open Spotlight Search"
         >
-          <Search className="h-3.5 w-3.5 shrink-0" />
-          <span className="hidden sm:inline">Search</span>
-          <kbd className="hidden sm:inline font-mono-tabular opacity-75">⌘K</kbd>
+          <OsIcon icon={Search} size="md" className="md:hidden" />
+          <OsIcon icon={Search} size="sm" className="hidden md:block" />
+          <span className="hidden md:inline">Search</span>
+          <kbd className="hidden md:inline font-mono-tabular opacity-75">⌘K</kbd>
         </button>
 
         <button
@@ -382,37 +401,39 @@ export const TopBar: React.FC<TopBarProps> = ({
             e.stopPropagation();
             onOpenShortcuts();
           }}
-          className="hidden h-7 w-7 items-center justify-center rounded-lg text-[var(--nos-muted)] transition-[transform,background-color,color] duration-150 hover:bg-[var(--nos-fill-hover)] hover:text-[var(--nos-text)] active:scale-95 sm:flex"
+          className="hidden h-7 w-7 items-center justify-center rounded-lg text-[var(--nos-muted)] transition-[transform,background-color,color] duration-150 hover:bg-[var(--nos-fill-hover)] hover:text-[var(--nos-text)] active:scale-95 lg:flex"
           title="Keyboard Shortcuts (Ctrl/Cmd + / or ?)"
           aria-label="Keyboard Shortcuts"
         >
-          <Keyboard className="h-3.5 w-3.5" />
+          <OsIcon icon={Keyboard} size="sm" />
         </button>
 
-        <WeatherWidget
-          open={weatherOpen}
-          onToggle={onToggleWeather}
-          weatherSettings={settings.weather}
-          onUpdateSettings={onUpdateSettings}
-          onNotify={onNotify}
-        />
+        <div className="hidden md:flex items-center">
+          <WeatherWidget
+            open={weatherOpen}
+            onToggle={onToggleWeather}
+            weatherSettings={settings.weather}
+            onUpdateSettings={onUpdateSettings}
+            onNotify={onNotify}
+          />
+        </div>
 
         {/* Grouped Quick Settings Control Center */}
-        <div className="relative" onClick={(e) => e.stopPropagation()}>
+        <div className="relative hidden md:block" onClick={(e) => e.stopPropagation()}>
           <button
             type="button"
             onClick={onToggleControl}
             aria-expanded={controlOpen}
             aria-haspopup="dialog"
             aria-label="Quick Settings"
-            title="Quick Settings (Sound, Theme, Glass, Motion, Layout)"
+            title="Quick Settings (Sound, Theme, Glass, Density, Motion)"
             className={`flex h-7 w-7 items-center justify-center rounded-lg transition-[transform,background-color,color] duration-150 active:scale-95 ${
               controlOpen
                 ? 'bg-[var(--nos-primary)]/20 text-[var(--nos-primary)]'
                 : 'text-[var(--nos-muted)] hover:bg-[var(--nos-fill-hover)] hover:text-[var(--nos-text)]'
             }`}
           >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <OsIcon icon={SlidersHorizontal} size="sm" />
           </button>
           <ControlCenter
             open={controlOpen}
@@ -433,19 +454,21 @@ export const TopBar: React.FC<TopBarProps> = ({
           />
         </div>
 
-        <BatteryWidget onSelectProfile={(p) => void onUpdateSettings({ powerProfile: p })} />
+        <div className="hidden lg:flex items-center">
+          <BatteryWidget onSelectProfile={(p) => void onUpdateSettings({ powerProfile: p })} />
+        </div>
         <button
           type="button"
           onClick={() => agentBroker.lockSession('Locked from Top Bar')}
-          className="hidden h-7 w-7 items-center justify-center rounded-lg text-[var(--nos-muted)] transition-colors hover:bg-[var(--nos-fill-hover)] hover:text-[var(--nos-text)] sm:flex"
+          className="hidden h-7 w-7 items-center justify-center rounded-lg text-[var(--nos-muted)] transition-colors hover:bg-[var(--nos-fill-hover)] hover:text-[var(--nos-text)] lg:flex"
           title="Lock Session (Pauses AI Agents)"
           aria-label="Lock Session"
         >
-          <Lock className="h-3.5 w-3.5" />
+          <OsIcon icon={Lock} size="sm" />
         </button>
 
-        {/* Notifications */}
-        <div className="relative" onClick={(e) => e.stopPropagation()}>
+        {/* Notifications (desktop/tablet; mobile accesses inside overflow drawer) */}
+        <div className="relative hidden md:block" onClick={(e) => e.stopPropagation()}>
           <button
             type="button"
             onClick={onToggleNotif}
@@ -532,7 +555,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={onToggleClock}
-            className={`flex h-7 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-[11px] font-medium transition-colors ${
+            className={`flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 text-[11.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nos-focus-ring)] md:h-7 md:min-h-0 md:rounded-lg md:px-2 md:text-[11px] ${
               clockOpen
                 ? 'bg-[var(--nos-primary)]/20 text-[var(--nos-primary)]'
                 : 'text-[var(--nos-text)] hover:bg-[var(--nos-fill-hover)]'
@@ -541,7 +564,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           >
             {timerState.countdownRunning && (
               <span className="inline-flex items-center gap-1 text-[var(--nos-primary)] font-mono-tabular">
-                <Timer className="h-3 w-3" />
+                <OsIcon icon={Timer} size="sm" />
                 {formatDurationClock(timerState.countdownRemainingSec)}
                 <span className="opacity-50">·</span>
               </span>
@@ -563,8 +586,29 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
         </div>
 
-        {/* User Menu */}
-        <div className="relative" onClick={(e) => e.stopPropagation()}>
+        {/* Mobile Overflow Drawer Trigger */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setMobileDrawerOpen(true);
+          }}
+          aria-expanded={mobileDrawerOpen}
+          aria-haspopup="dialog"
+          aria-label="Open system drawer"
+          className="relative flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[var(--nos-text)] transition-colors hover:bg-[var(--nos-fill-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nos-focus-ring)] md:hidden"
+        >
+          <OsIcon icon={MoreHorizontal} size="lg" />
+          {totalUnread > 0 && (
+            <span
+              className="absolute right-2 top-2 h-2 w-2 rounded-full bg-[var(--nos-danger)] ring-2 ring-[var(--nos-bg)]"
+              aria-hidden="true"
+            />
+          )}
+        </button>
+
+        {/* User Menu (desktop/tablet; mobile uses overflow drawer) */}
+        <div className="relative hidden md:block" onClick={(e) => e.stopPropagation()}>
           <button
             type="button"
             onClick={onToggleUserMenu}
@@ -671,5 +715,23 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       </div>
     </header>
+
+    <MobileOverflowSheet
+      open={mobileDrawerOpen}
+      user={user}
+      settings={settings}
+      isStandalone={isStandalone}
+      notifications={notifications}
+      totalUnread={totalUnread}
+      onClose={() => setMobileDrawerOpen(false)}
+      onOpenApp={onOpenApp}
+      onUpdateSettings={onUpdateSettings}
+      onSetNotifications={onSetNotifications}
+      onOpenClipboard={onOpenClipboard}
+      onOpenShortcuts={onOpenShortcuts}
+      onTriggerInstall={onTriggerInstall}
+      onSignOut={onSignOut}
+    />
+    </>
   );
 };

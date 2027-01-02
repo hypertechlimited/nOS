@@ -172,10 +172,66 @@ test('llmProvider registry validates URLs, manages providers, routes tasks, and 
   assert.equal(s4.routes.automation, s4.providers[0].id);
 });
 
+import {
+  classifyDisplayTier,
+  classifyFormFactor,
+  getResponsiveShellMetrics,
+} from '../src/hooks/useShellMode.ts';
+import {
+  detectRuntimeEnvironment,
+  readPwaLaunchIntent,
+} from '../src/lib/runtimeAdapter.ts';
+
 test('coreContract defines active focus profiles and all 5 core subsystems', () => {
   assert.deepEqual(ACTIVE_PROFILES, ['web-pwa', 'mobile', 'tablet', 'desktop']);
   assert.equal(CORE_SUBSYSTEMS.length, 5);
   assert.ok(CORE_SUBSYSTEMS.some((s) => s.id === 'identity-vault'));
   assert.ok(CORE_SUBSYSTEMS.some((s) => s.id === 'capability-broker'));
   assert.ok(CORE_SUBSYSTEMS.some((s) => s.id === 'model-registry'));
+});
+
+test('useShellMode classifies 6 responsive display tiers cleanly from compact phone to ultrawide', () => {
+  assert.equal(classifyDisplayTier(375), 'compact-mobile');
+  assert.equal(classifyDisplayTier(640), 'mobile');
+  assert.equal(classifyDisplayTier(900), 'tablet');
+  assert.equal(classifyDisplayTier(1440), 'desktop');
+  assert.equal(classifyDisplayTier(1920), 'large-desktop');
+  assert.equal(classifyDisplayTier(2560), 'ultrawide');
+
+  assert.equal(classifyFormFactor(375), 'mobile');
+  assert.equal(classifyFormFactor(900), 'tablet');
+  assert.equal(classifyFormFactor(1920), 'desktop');
+
+  const compactMetrics = getResponsiveShellMetrics('compact-mobile');
+  assert.equal(compactMetrics.mobileColumns, 3);
+  assert.ok(compactMetrics.minTouchTargetPx >= 44);
+
+  const ultrawideMetrics = getResponsiveShellMetrics('ultrawide');
+  assert.equal(ultrawideMetrics.formFactor, 'desktop');
+  assert.ok(ultrawideMetrics.dockIconSizePx >= 44);
+});
+
+test('runtimeAdapter parses PWA shortcuts, web+nos protocol links, and share targets safely', () => {
+  assert.equal(detectRuntimeEnvironment(), 'web-express');
+
+  const shortcut = readPwaLaunchIntent('?open=files&path=home%3A%2FDocuments');
+  assert.deepEqual(shortcut, {
+    appId: 'files',
+    args: { path: 'home:/Documents' },
+  });
+
+  const proto = readPwaLaunchIntent('?uri=web%2Bnos%3Asettings%3Ftab%3Dappearance');
+  assert.deepEqual(proto, {
+    appId: 'settings',
+    args: { tab: 'appearance' },
+  });
+
+  const share = readPwaLaunchIntent('?title=Spec&url=https%3A%2F%2Fexample.com');
+  assert.deepEqual(share, {
+    appId: 'browser',
+    args: { searchQuery: 'https://example.com', search: 'Spec' },
+  });
+
+  const unsafeShare = readPwaLaunchIntent('?url=javascript%3Aalert(1)');
+  assert.equal(unsafeShare, null);
 });

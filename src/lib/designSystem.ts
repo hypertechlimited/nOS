@@ -177,11 +177,11 @@ export const SYSTEM_DESIGN_GAP_PLAN: SystemDesignPlanPhase[] = [
     id: 'phase-3-container-queries',
     phase: 'Phase 3',
     title: 'Window-Scoped Container Queries & Adaptive Density',
-    status: 'planned',
+    status: 'in-progress',
     summary:
-      'Introduce CSS @container queries on .nos-window-body so snapped 1/3-width windows adapt layout grids cleanly without viewport breakpoints.',
+      'CSS @container nos-window queries are live on .nos-window-body and .nos-adaptive-split so snapped 1/3-width panes adapt cleanly; density scaling and chart contracts remain.',
     deliverables: [
-      'Attach container-type: inline-size to .nos-window-body',
+      'Shipped: container-type: inline-size & @container nos-window (max-width: 560px)',
       'Compact vs Comfortable density user setting scaling --nos-space-* multipliers',
       'Unified chart color & axis typography contract for Recharts and D3 modules',
     ],
@@ -190,12 +190,26 @@ export const SYSTEM_DESIGN_GAP_PLAN: SystemDesignPlanPhase[] = [
     id: 'phase-4-audit-gate',
     phase: 'Phase 4',
     title: 'Automated Design System Linting & Contrast Gate',
-    status: 'planned',
+    status: 'in-progress',
     summary:
-      'Expand automated test suite to verify color contrast ratios across all 9 themes and flag non-semantic surface colors in CI.',
+      'All 9 themes pass programmatic WCAG AA/AAA audits via auditAllThemeTokens(); static overlay linting completes enforcement.',
     deliverables: [
-      'Programmatic WCAG contrast sweep across all 9 theme definitions',
+      'Shipped: auditAllThemeTokens() WCAG sweep across all 9 themes in normal & high-contrast modes',
       'Static lint guard blocking raw focus traps, browser dialogs, and hardcoded dark overlays',
+    ],
+  },
+  {
+    id: 'phase-5-native-polish',
+    phase: 'Phase 5',
+    title: 'Native Form-Factor Polish & Privacy Realism',
+    status: 'in-progress',
+    summary:
+      'Unify Mobile, Tablet, and Desktop shells with optical glass depth, 44px touch targets, named split-pane handoff, and honest 5-layer network privacy guidance.',
+    deliverables: [
+      'Shipped: MobileShell & TabletShell 44px touch targets, optical rim highlights, and named companion swap',
+      'Shipped: 5-layer Network Privacy Firewall blueprint (nftables kill-switch, Tor/WireGuard/OHTTP, CHIPS)',
+      'Split remaining monolith apps (VideoPlayerApp, TextpadApp, FilesApp, SettingsApp) into @container-aware modules',
+      'Wire native keyboard shortcuts, haptic/audio micro-feedback, and adaptive reduced-motion polish on Linux Wayland',
     ],
   },
 ];

@@ -215,20 +215,20 @@ export const AppDetailsModal: React.FC<AppDetailsModalProps> = ({
         <p className="mt-3 text-xs leading-relaxed text-[var(--nos-muted)]">{def.description}</p>
 
         <div className="mt-4 grid grid-cols-2 gap-2">
-          <div className="rounded-xl border border-[var(--nos-border)] bg-white/[0.03] px-3 py-2">
+          <div className="nos-card-surface rounded-xl px-3 py-2">
             <div className="text-[10px] text-[var(--nos-muted)]">Compact Window</div>
             <div className="font-mono-tabular mt-0.5 font-semibold">
               {def.defaultSize.width} × {def.defaultSize.height}
             </div>
           </div>
-          <div className="rounded-xl border border-[var(--nos-border)] bg-white/[0.03] px-3 py-2">
+          <div className="nos-card-surface rounded-xl px-3 py-2">
             <div className="text-[10px] text-[var(--nos-muted)]">Dock Status</div>
             <div className="mt-0.5 font-semibold">{isPinned ? 'Pinned' : 'Unpinned'}</div>
           </div>
         </div>
 
         {def.extensions && def.extensions.length > 0 && (
-          <div className="mt-3 rounded-xl border border-[var(--nos-border)] bg-white/[0.03] px-3 py-2">
+          <div className="nos-card-surface mt-3 rounded-xl px-3 py-2">
             <div className="text-[10px] text-[var(--nos-muted)]">Supported File Extensions</div>
             <div className="font-mono-tabular mt-1 text-[11px] text-[var(--nos-text)]">
               {def.extensions.join(' · ')}

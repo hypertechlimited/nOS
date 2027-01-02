@@ -249,6 +249,8 @@ export const DEFAULT_AGENT_SECURITY_POLICY: AgentSecurityPolicy = {
 
 export const CURRENT_SETTINGS_VERSION = 3;
 
+export type UiDensity = 'compact' | 'default' | 'comfortable';
+
 export interface UserSettings {
   settingsVersion: number;
   theme: ThemeId;
@@ -305,6 +307,7 @@ export interface UserSettings {
   stageManagerEnabled?: boolean;
   autoTilingEnabled?: boolean;
   continuityTarget?: ContinuityTarget;
+  density?: UiDensity;
 }
 
 export const DEFAULT_WEATHER: WeatherSettings = {
@@ -377,6 +380,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   stageManagerEnabled: false,
   autoTilingEnabled: false,
   continuityTarget: 'desktop',
+  density: 'default',
 };
 
 export interface RecentFileEntry {

@@ -242,7 +242,7 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
               className={`group relative overflow-hidden rounded-xl border p-2.5 text-left transition-all duration-200 ${
                 settings.soundEnabled
                   ? 'border-[var(--nos-primary)]/45 bg-[var(--nos-primary)]/14 shadow-[0_0_20px_rgba(var(--nos-glow-rgb),0.18)]'
-                  : 'border-[var(--nos-border)] bg-white/[0.03] hover:bg-white/[0.07]'
+                  : 'border-[var(--nos-border)] bg-[var(--nos-card-bg)] hover:border-[var(--nos-border-strong)] hover:bg-[var(--nos-card-hover-bg)]'
               }`}
             >
               <div className="flex items-center justify-between">
@@ -272,7 +272,7 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
               className={`group relative overflow-hidden rounded-xl border p-2.5 text-left transition-all duration-200 ${
                 lightTheme
                   ? 'border-[var(--nos-primary)]/45 bg-[var(--nos-primary)]/14 shadow-[0_0_20px_rgba(var(--nos-glow-rgb),0.18)]'
-                  : 'border-[var(--nos-border)] bg-white/[0.03] hover:bg-white/[0.07]'
+                  : 'border-[var(--nos-border)] bg-[var(--nos-card-bg)] hover:border-[var(--nos-border-strong)] hover:bg-[var(--nos-card-hover-bg)]'
               }`}
             >
               <div className="flex items-center justify-between">
@@ -303,7 +303,7 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
               className={`group relative overflow-hidden rounded-xl border p-2.5 text-left transition-all duration-200 ${
                 wakeLockActive
                   ? 'border-emerald-400/50 bg-emerald-500/14 shadow-[0_0_18px_rgba(16,185,129,0.2)]'
-                  : 'border-[var(--nos-border)] bg-white/[0.03] hover:bg-white/[0.07]'
+                  : 'border-[var(--nos-border)] bg-[var(--nos-card-bg)] hover:border-[var(--nos-border-strong)] hover:bg-[var(--nos-card-hover-bg)]'
               }`}
             >
               <div className="flex items-center justify-between">
@@ -329,7 +329,7 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
             <button
               type="button"
               onClick={cycleGlass}
-              className="group relative overflow-hidden rounded-xl border border-[var(--nos-border)] bg-white/[0.03] p-2.5 text-left transition-all duration-200 hover:border-[var(--nos-primary)]/40 hover:bg-white/[0.07]"
+              className="group relative overflow-hidden rounded-xl border border-[var(--nos-border)] bg-[var(--nos-card-bg)] p-2.5 text-left shadow-[inset_0_1px_0_var(--nos-rim-highlight)] transition-all duration-200 hover:border-[var(--nos-primary)]/40 hover:bg-[var(--nos-card-hover-bg)]"
             >
               <div className="flex items-center justify-between">
                 <Layers className="h-4 w-4 text-[var(--nos-primary)] transition-transform duration-200 group-hover:scale-110" />
@@ -344,7 +344,7 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
             <button
               type="button"
               onClick={onTileWindows}
-              className="group rounded-xl border border-[var(--nos-border)] bg-white/[0.03] p-2.5 text-left transition-all duration-200 hover:border-[var(--nos-primary)]/40 hover:bg-white/[0.07]"
+              className="group rounded-xl border border-[var(--nos-border)] bg-[var(--nos-card-bg)] p-2.5 text-left shadow-[inset_0_1px_0_var(--nos-rim-highlight)] transition-all duration-200 hover:border-[var(--nos-primary)]/40 hover:bg-[var(--nos-card-hover-bg)]"
             >
               <div className="flex items-center justify-between">
                 <LayoutGrid className="h-4 w-4 text-[var(--nos-primary)] transition-transform duration-200 group-hover:scale-110" />
@@ -361,7 +361,7 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
               className={`group rounded-xl border p-2.5 text-left transition-all duration-200 ${
                 !settings.reducedMotion
                   ? 'border-[var(--nos-primary)]/45 bg-[var(--nos-primary)]/12'
-                  : 'border-[var(--nos-border)] bg-white/[0.03] hover:bg-white/[0.07]'
+                  : 'border-[var(--nos-border)] bg-[var(--nos-card-bg)] hover:border-[var(--nos-border-strong)] hover:bg-[var(--nos-card-hover-bg)]'
               }`}
             >
               <div className="flex items-center justify-between">

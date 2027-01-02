@@ -60,6 +60,7 @@ import {
   injectNosSdkIntoHtml,
   type NosSdkBridgeRequest,
 } from '../services/nosSdk';
+import { SandboxRpcGate } from '../core/pluginSandbox';
 
 const ALL_CAPS: KernelCapability[] = [
   'storage',
@@ -159,6 +160,7 @@ export const DevStudioApp: React.FC<AppRuntimeProps> = ({
   const [dragActive, setDragActive] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const nonceRef = useRef<string>(createBridgeNonce());
+  const rpcGateRef = useRef<SandboxRpcGate>(new SandboxRpcGate());
   const zipInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -183,6 +185,27 @@ export const DevStudioApp: React.FC<AppRuntimeProps> = ({
       if (!data.__nosSdk && data.jsonrpc !== '2.0' && data.type !== 'nos-plugin-rpc') return;
       if (ev.source !== iframeRef.current?.contentWindow) return;
       const appId = slugifyAppId(appName);
+      const gateErr = rpcGateRef.current.checkTraffic(data, {
+        pluginId: `devstudio:${appId}`,
+        grantedCapabilities: [],
+        maxPayloadBytes: 64 * 1024,
+        maxRequestsPerMinute: 120,
+      });
+      if (gateErr && !gateErr.ok) {
+        setLogs((prev) =>
+          [{ ts: Date.now(), dir: 'err' as const, method: gateErr.code, detail: gateErr.reason }, ...prev].slice(0, 30)
+        );
+        iframeRef.current?.contentWindow?.postMessage(
+          {
+            __nosSdk: true,
+            id: data.id,
+            ok: false,
+            error: gateErr.reason,
+          },
+          '*'
+        );
+        return;
+      }
       const reply = await handleNosSdkRequest(data, {
         appId,
         title: appName,

@@ -76,7 +76,7 @@ export const OsSwitch: React.FC<OsSwitchProps> = ({
       onClick={() => {
         if (!disabled) onChange(!checked);
       }}
-      className={`flex cursor-pointer items-center justify-between gap-3 rounded-2xl border border-[var(--nos-border)] bg-[var(--nos-fill)] px-3.5 py-3 transition-[border-color,background-color,transform] duration-150 hover:border-[var(--nos-border-strong)] hover:bg-[var(--nos-fill-hover)] active:scale-[0.99] ${
+      className={`flex cursor-pointer items-center justify-between gap-3 rounded-2xl border border-[var(--nos-border)] bg-[var(--nos-card-bg)] px-3.5 py-3 shadow-[inset_0_1px_0_var(--nos-rim-highlight)] transition-[border-color,background-color,transform] duration-150 hover:border-[var(--nos-border-strong)] hover:bg-[var(--nos-card-hover-bg)] active:scale-[0.99] ${
         disabled ? 'cursor-not-allowed opacity-55' : ''
       } ${className}`}
     >
@@ -328,11 +328,11 @@ export const ExpressiveCard: React.FC<ExpressiveCardProps> = ({
         setShift({ x: 0, y: 0 });
       }}
       style={{ transform }}
-      className={`rounded-2xl border border-[var(--nos-border)] bg-[var(--nos-fill)] ${
+      className={`rounded-2xl border border-[var(--nos-border)] bg-[var(--nos-card-bg)] shadow-[inset_0_1px_0_var(--nos-rim-highlight)] ${
         reducedMotion
           ? 'transition-colors duration-0'
           : 'transition-[transform,scale,translate,border-color,background-color,box-shadow] duration-[var(--nos-spring-ms)] ease-[var(--nos-ease)]'
-      } hover:border-[var(--nos-border-strong)] hover:bg-[var(--nos-fill-hover)] ${className}`}
+      } hover:border-[var(--nos-border-strong)] hover:bg-[var(--nos-card-hover-bg)] ${className}`}
     >
       {children}
     </div>

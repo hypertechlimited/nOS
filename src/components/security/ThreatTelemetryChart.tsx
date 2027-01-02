@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as d3 from 'd3';
 import { Activity, Filter, RotateCcw } from 'lucide-react';
+import { buildChartTokens } from '../../lib/chartTokens';
+import type { ThemeId } from '../../types/os';
 import { OsSectionCard } from '../ui/SystemPrimitives';
 import {
   THREAT_SOURCE_META,
@@ -18,6 +20,31 @@ interface ThreatTelemetryChartProps {
 }
 
 const ALL_SOURCE_IDS: ThreatSourceCategory[] = THREAT_SOURCE_META.map((s) => s.id);
+const VALID_THEMES = new Set<ThemeId>([
+  'liquid',
+  'atelier',
+  'parchment',
+  'aurora',
+  'graphite',
+  'midnight',
+  'ocean',
+  'sunset',
+  'paper',
+]);
+
+function readActiveTheme(): ThemeId {
+  if (typeof document === 'undefined') return 'liquid';
+  const raw = document.documentElement.getAttribute('data-theme') as ThemeId | null;
+  return raw && VALID_THEMES.has(raw) ? raw : 'liquid';
+}
+
+function readHighContrast(): boolean {
+  if (typeof document === 'undefined') return false;
+  return (
+    document.documentElement.classList.contains('nos-high-contrast') ||
+    document.documentElement.getAttribute('data-high-contrast') === 'true'
+  );
+}
 
 export const ThreatTelemetryChart: React.FC<ThreatTelemetryChartProps> = ({
   events,
@@ -27,9 +54,49 @@ export const ThreatTelemetryChart: React.FC<ThreatTelemetryChartProps> = ({
   const [activeSources, setActiveSources] = useState<ThreatSourceCategory[]>(ALL_SOURCE_IDS);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [containerWidth, setContainerWidth] = useState<number>(640);
+  const [themeState, setThemeState] = useState<{ theme: ThemeId; highContrast: boolean }>(() => ({
+    theme: readActiveTheme(),
+    highContrast: readHighContrast(),
+  }));
 
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+
+  useEffect(() => {
+    if (typeof MutationObserver === 'undefined' || typeof document === 'undefined') return;
+    const sync = () => {
+      const nextTheme = readActiveTheme();
+      const nextHC = readHighContrast();
+      setThemeState((prev) =>
+        prev.theme === nextTheme && prev.highContrast === nextHC
+          ? prev
+          : { theme: nextTheme, highContrast: nextHC }
+      );
+    };
+    const obs = new MutationObserver(sync);
+    obs.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme', 'data-high-contrast', 'class'],
+    });
+    return () => obs.disconnect();
+  }, []);
+
+  const chartTokens = useMemo(
+    () =>
+      buildChartTokens({
+        theme: themeState.theme,
+        highContrast: themeState.highContrast,
+      }),
+    [themeState.theme, themeState.highContrast]
+  );
+
+  const sourceColorMap = useMemo(() => {
+    const map = new Map<ThreatSourceCategory, string>();
+    THREAT_SOURCE_META.forEach((meta, idx) => {
+      map.set(meta.id, chartTokens.series[idx % chartTokens.series.length]);
+    });
+    return map;
+  }, [chartTokens]);
 
   useEffect(() => {
     const el = wrapperRef.current;
@@ -123,8 +190,16 @@ export const ThreatTelemetryChart: React.FC<ThreatTelemetryChartProps> = ({
       .attr('y1', '0%')
       .attr('x2', '0%')
       .attr('y2', '100%');
-    areaGrad.append('stop').attr('offset', '0%').attr('stop-color', 'var(--nos-primary)').attr('stop-opacity', 0.28);
-    areaGrad.append('stop').attr('offset', '100%').attr('stop-color', 'var(--nos-primary)').attr('stop-opacity', 0.02);
+    areaGrad
+      .append('stop')
+      .attr('offset', '0%')
+      .attr('stop-color', chartTokens.series[0])
+      .attr('stop-opacity', chartTokens.areaTopOpacity);
+    areaGrad
+      .append('stop')
+      .attr('offset', '100%')
+      .attr('stop-color', chartTokens.series[0])
+      .attr('stop-opacity', chartTokens.areaBottomOpacity);
 
     const root = svg.append('g').attr('transform', `translate(${margin.left},${margin.top})`);
 
@@ -139,7 +214,7 @@ export const ThreatTelemetryChart: React.FC<ThreatTelemetryChartProps> = ({
 
     const yScale = d3.scaleLinear().domain([0, yMax]).nice(4).range([innerH, 0]);
 
-    // Horizontal gridlines
+    // Horizontal gridlines driven by unified chart tokens
     const yTicks = yScale.ticks(4);
     root
       .append('g')
@@ -150,8 +225,8 @@ export const ThreatTelemetryChart: React.FC<ThreatTelemetryChartProps> = ({
       .attr('x2', innerW)
       .attr('y1', (d) => yScale(d))
       .attr('y2', (d) => yScale(d))
-      .attr('stroke', 'var(--nos-border)')
-      .attr('stroke-dasharray', '3,3');
+      .attr('stroke', chartTokens.gridStroke)
+      .attr('stroke-dasharray', chartTokens.gridDasharray);
 
     // Y axis
     const yAxis = d3
@@ -165,9 +240,9 @@ export const ThreatTelemetryChart: React.FC<ThreatTelemetryChartProps> = ({
     yAxisG.select('.domain').remove();
     yAxisG
       .selectAll('text')
-      .attr('fill', 'var(--nos-muted)')
-      .style('font-size', '10px')
-      .style('font-family', 'ui-monospace, SFMono-Regular, Menlo, monospace');
+      .attr('fill', chartTokens.axisTextColor)
+      .style('font-size', `${chartTokens.axisFontSizePx}px`)
+      .style('font-family', chartTokens.axisFontFamily);
 
     // X axis
     const stepSkip = width < 440 ? 3 : buckets.length > 10 ? 2 : 1;
@@ -181,18 +256,17 @@ export const ThreatTelemetryChart: React.FC<ThreatTelemetryChartProps> = ({
       });
 
     const xAxisG = root.append('g').attr('transform', `translate(0,${innerH})`).call(xAxis);
-    xAxisG.select('.domain').attr('stroke', 'var(--nos-border)');
+    xAxisG.select('.domain').attr('stroke', chartTokens.gridStroke);
     xAxisG
       .selectAll('text')
-      .attr('fill', 'var(--nos-muted)')
-      .style('font-size', '10px')
-      .style('font-family', 'ui-monospace, SFMono-Regular, Menlo, monospace');
+      .attr('fill', chartTokens.axisTextColor)
+      .style('font-size', `${chartTokens.axisFontSizePx}px`)
+      .style('font-family', chartTokens.axisFontFamily);
 
     // Stacked bars for malware source distribution
     const keysToStack = activeSources.length > 0 ? activeSources : ALL_SOURCE_IDS;
     const stackGen = d3.stack<ThreatTelemetryBucket, ThreatSourceCategory>().keys(keysToStack);
     const stackedSeries = stackGen(buckets);
-    const colorMap = new Map(THREAT_SOURCE_META.map((m) => [m.id, m.color]));
 
     const barsGroup = root.append('g').attr('class', 'threat-stacked-bars');
     barsGroup
@@ -200,7 +274,7 @@ export const ThreatTelemetryChart: React.FC<ThreatTelemetryChartProps> = ({
       .data(stackedSeries)
       .join('g')
       .attr('class', 'layer')
-      .attr('fill', (layer) => colorMap.get(layer.key) || '#6ea4f7')
+      .attr('fill', (layer) => sourceColorMap.get(layer.key) || chartTokens.series[0])
       .selectAll('rect')
       .data((layer) => layer.map((seg) => ({ seg, key: layer.key })))
       .join('rect')
@@ -233,7 +307,7 @@ export const ThreatTelemetryChart: React.FC<ThreatTelemetryChartProps> = ({
       .append('path')
       .datum(buckets)
       .attr('fill', 'none')
-      .attr('stroke', 'var(--nos-primary)')
+      .attr('stroke', chartTokens.series[0])
       .attr('stroke-width', 2)
       .attr('d', lineGen)
       .attr('pointer-events', 'none');
@@ -248,9 +322,9 @@ export const ThreatTelemetryChart: React.FC<ThreatTelemetryChartProps> = ({
         .attr('x2', cx)
         .attr('y1', 0)
         .attr('y2', innerH)
-        .attr('stroke', 'var(--nos-primary)')
+        .attr('stroke', chartTokens.series[0])
         .attr('stroke-width', 1)
-        .attr('stroke-dasharray', '3,2')
+        .attr('stroke-dasharray', chartTokens.gridDasharray)
         .attr('pointer-events', 'none');
     }
 
@@ -263,8 +337,8 @@ export const ThreatTelemetryChart: React.FC<ThreatTelemetryChartProps> = ({
       .attr('cx', (b) => getCenterX(b))
       .attr('cy', (b) => yScale(b.total))
       .attr('r', (_b, idx) => (hoveredIdx === idx ? 4.5 : 2.8))
-      .attr('fill', (_b, idx) => (hoveredIdx === idx ? 'var(--nos-primary)' : 'var(--nos-bg)'))
-      .attr('stroke', 'var(--nos-primary)')
+      .attr('fill', (_b, idx) => (hoveredIdx === idx ? chartTokens.series[0] : 'var(--nos-bg)'))
+      .attr('stroke', chartTokens.series[0])
       .attr('stroke-width', 1.75)
       .attr('pointer-events', 'none');
 
@@ -287,7 +361,7 @@ export const ThreatTelemetryChart: React.FC<ThreatTelemetryChartProps> = ({
         setHoveredIdx(idx >= 0 ? idx : null);
       })
       .on('mouseleave', () => setHoveredIdx(null));
-  }, [buckets, activeSources, containerWidth, hoveredIdx, margin]);
+  }, [buckets, activeSources, containerWidth, hoveredIdx, margin, chartTokens, sourceColorMap]);
 
   const toggleSource = (id: ThreatSourceCategory) => {
     setActiveSources((prev) => {
@@ -390,28 +464,37 @@ export const ThreatTelemetryChart: React.FC<ThreatTelemetryChartProps> = ({
 
         {hoveredBucket && (
           <div
-            className={`pointer-events-none absolute top-2.5 z-10 min-w-[176px] rounded-xl border border-[var(--nos-border-strong)] bg-[rgb(var(--nos-surface-strong-rgb))] px-3 py-2 text-[11px] shadow-xl backdrop-blur-md ${
+            className={`pointer-events-none absolute top-2.5 z-10 min-w-[176px] rounded-xl border px-3 py-2 text-[11px] shadow-md ${
               tooltipAlignRight ? 'left-3' : 'right-3'
             }`}
+            style={{
+              backgroundColor: chartTokens.tooltipBg,
+              borderColor: chartTokens.tooltipBorder,
+              color: chartTokens.tooltipText,
+            }}
           >
-            <div className="font-mono-tabular flex items-center justify-between gap-3 border-b border-[var(--nos-border)] pb-1 font-semibold text-[var(--nos-text)]">
+            <div
+              className="font-mono-tabular flex items-center justify-between gap-3 border-b pb-1 font-semibold"
+              style={{ borderColor: chartTokens.tooltipMuted }}
+            >
               <span>{hoveredBucket.label}</span>
-              <span className="text-[var(--nos-primary)]">{hoveredBucket.total} total</span>
+              <span style={{ color: chartTokens.series[0] }}>{hoveredBucket.total} total</span>
             </div>
             <div className="mt-1.5 space-y-0.5">
               {THREAT_SOURCE_META.filter((m) => activeSources.includes(m.id)).map((meta) => {
                 const count = hoveredBucket[meta.id];
+                const swatch = sourceColorMap.get(meta.id) || chartTokens.series[0];
                 return (
                   <div key={meta.id} className="font-mono-tabular flex items-center justify-between gap-3 text-[10.5px]">
-                    <span className="flex items-center gap-1.5 text-[var(--nos-muted)]">
+                    <span className="flex items-center gap-1.5" style={{ color: chartTokens.tooltipMuted }}>
                       <span
                         className="h-2 w-2 shrink-0 rounded-xs"
-                        style={{ backgroundColor: meta.color }}
+                        style={{ backgroundColor: swatch }}
                         aria-hidden="true"
                       />
                       {meta.label}
                     </span>
-                    <span className="font-semibold text-[var(--nos-text)]">{count}</span>
+                    <span className="font-semibold">{count}</span>
                   </div>
                 );
               })}
@@ -429,6 +512,7 @@ export const ThreatTelemetryChart: React.FC<ThreatTelemetryChartProps> = ({
           </span>
           {THREAT_SOURCE_META.map((src) => {
             const active = activeSources.includes(src.id);
+            const swatch = sourceColorMap.get(src.id) || chartTokens.series[0];
             return (
               <button
                 key={src.id}
@@ -442,7 +526,7 @@ export const ThreatTelemetryChart: React.FC<ThreatTelemetryChartProps> = ({
               >
                 <span
                   className="h-2 w-2 shrink-0 rounded-xs"
-                  style={{ backgroundColor: src.color }}
+                  style={{ backgroundColor: swatch }}
                   aria-hidden="true"
                 />
                 <span>{src.label}</span>

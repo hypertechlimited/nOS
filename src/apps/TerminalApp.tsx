@@ -12,6 +12,11 @@ import { platformHal } from '../services/hal';
 import { nativeKernel } from '../services/kernel';
 import { realtimeClient } from '../services/realtimeClient';
 import {
+  isNativePtyChannelAvailable,
+  openNativePtyStream,
+  type NativePtyStreamHandle,
+} from '../lib/runtimeAdapter';
+import {
   getScheme,
   joinVfsPath,
   parentVfsPath,
@@ -183,6 +188,7 @@ export const TerminalApp: React.FC<AppRuntimeProps> = ({
   const ptyOutputRef = useRef<HTMLDivElement | null>(null);
   const ptyInputRef = useRef<HTMLInputElement | null>(null);
   const ptyIdRef = useRef<number | null>(null);
+  const nativePtyRef = useRef<NativePtyStreamHandle | null>(null);
   const [cwd, setCwd] = useState(() => (args?.path && /^(home|opfs|local):/.test(args.path) ? args.path : 'home:/'));
   const [input, setInput] = useState('');
   const [history, setHistory] = useState<string[]>([]);
@@ -294,6 +300,10 @@ export const TerminalApp: React.FC<AppRuntimeProps> = ({
     });
     return () => {
       unsub();
+      if (nativePtyRef.current) {
+        void nativePtyRef.current.close();
+        nativePtyRef.current = null;
+      }
       if (ptyIdRef.current !== null) {
         realtimeClient.send({ type: 'pty:close', ptyId: ptyIdRef.current });
       }
@@ -301,20 +311,62 @@ export const TerminalApp: React.FC<AppRuntimeProps> = ({
   }, []);
 
   const spawnNativePty = useCallback(() => {
+    if (nativePtyRef.current) {
+      void nativePtyRef.current.close();
+      nativePtyRef.current = null;
+      setPtyId(null);
+      setPtyPid(null);
+    }
+    if (ptyIdRef.current !== null) {
+      realtimeClient.send({ type: 'pty:close', ptyId: ptyIdRef.current });
+      setPtyId(null);
+      setPtyPid(null);
+    }
+
+    // Prefer direct Tauri v2 async tokio streaming PTY channel when packaged natively
+    if (isNativePtyChannelAvailable()) {
+      setPtyError(null);
+      setPtyStatus('connecting');
+      void openNativePtyStream({ cols: 96, rows: 28 }, (ev) => {
+        if (ev.kind === 'opened') {
+          setPtyId(ev.pty_id);
+          setPtyPid(null);
+          setPtyStatus('active');
+          setPtyBuffer((prev) => `${prev}[tauri-tokio] Attached native PTY channel #${ev.pty_id}\n`);
+        } else if (ev.kind === 'data') {
+          const text = stripAnsiControl(ev.chunk);
+          setPtyBuffer((prev) => (prev + text).slice(-24_000));
+        } else if (ev.kind === 'exit') {
+          nativePtyRef.current = null;
+          setPtyStatus('exited');
+          setPtyId(null);
+          setPtyPid(null);
+          setPtyBuffer((prev) => `${prev}\n[tauri-tokio] Shell exited (code=${ev.code}).\n`);
+        } else if (ev.kind === 'error') {
+          nativePtyRef.current = null;
+          setPtyStatus('error');
+          setPtyError(ev.message);
+        }
+      }).then((handle) => {
+        if (handle) {
+          nativePtyRef.current = handle;
+        } else {
+          setPtyStatus('error');
+          setPtyError('Unable to open native Tauri PTY channel.');
+        }
+      });
+      return;
+    }
+
     if (isStaticMode()) {
       setPtyStatus('error');
-      setPtyError('Native C11 PTY requires a running nOS Linux/Node host server.');
+      setPtyError('Native C11 PTY requires a running nOS Linux/Node host server or Tauri desktop shell.');
       return;
     }
     if (user.role !== 'admin') {
       setPtyStatus('error');
       setPtyError('Administrator privileges are required for native host PTY shells.');
       return;
-    }
-    if (ptyIdRef.current !== null) {
-      realtimeClient.send({ type: 'pty:close', ptyId: ptyIdRef.current });
-      setPtyId(null);
-      setPtyPid(null);
     }
     setPtyError(null);
     setPtyStatus('connecting');
@@ -332,6 +384,15 @@ export const TerminalApp: React.FC<AppRuntimeProps> = ({
   }, [user.role]);
 
   const closeNativePty = useCallback(() => {
+    if (nativePtyRef.current) {
+      void nativePtyRef.current.close();
+      nativePtyRef.current = null;
+      setPtyId(null);
+      setPtyPid(null);
+      setPtyStatus('idle');
+      setPtyBuffer((prev) => `${prev}\n[tauri-tokio] Detached native PTY channel.\n`);
+      return;
+    }
     if (ptyIdRef.current !== null) {
       realtimeClient.send({ type: 'pty:close', ptyId: ptyIdRef.current });
       setPtyId(null);
@@ -1071,7 +1132,10 @@ export const TerminalApp: React.FC<AppRuntimeProps> = ({
             <>
               <button
                 type="button"
-                onClick={() => ptyId !== null && realtimeClient.send({ type: 'pty:input', ptyId, data: '\x03' })}
+                onClick={() => {
+                  if (nativePtyRef.current) void nativePtyRef.current.write('\x03');
+                  else if (ptyId !== null) realtimeClient.send({ type: 'pty:input', ptyId, data: '\x03' });
+                }}
                 className="nos-btn py-0.5 px-2 text-[10.5px]"
               >
                 Ctrl+C
@@ -1123,7 +1187,8 @@ export const TerminalApp: React.FC<AppRuntimeProps> = ({
           }
           const line = ptyInput;
           setPtyInput('');
-          realtimeClient.send({ type: 'pty:input', ptyId, data: `${line}\n` });
+          if (nativePtyRef.current) void nativePtyRef.current.write(`${line}\n`);
+          else realtimeClient.send({ type: 'pty:input', ptyId, data: `${line}\n` });
         }}
         className="flex shrink-0 items-center gap-2 border-t border-white/10 px-3 py-2 font-mono-tabular"
       >
@@ -1136,7 +1201,8 @@ export const TerminalApp: React.FC<AppRuntimeProps> = ({
           onKeyDown={(e) => {
             if (e.ctrlKey && e.key.toLowerCase() === 'c' && ptyId !== null) {
               e.preventDefault();
-              realtimeClient.send({ type: 'pty:input', ptyId, data: '\x03' });
+              if (nativePtyRef.current) void nativePtyRef.current.write('\x03');
+              else realtimeClient.send({ type: 'pty:input', ptyId, data: '\x03' });
             } else if (e.ctrlKey && e.key.toLowerCase() === 'l') {
               e.preventDefault();
               setPtyBuffer('');

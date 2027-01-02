@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshCw, Upload, WifiOff } from 'lucide-react';
+import { RefreshCw, Upload } from 'lucide-react';
 import { APP_MAP, findAppForFile } from '../lib/apps';
 import { extractSeedFromWallpaper } from '../lib/colorExtract';
 import { buildSystemColorTokens } from '../lib/colorTokens';
@@ -7,6 +7,7 @@ import { setNativeAppBadge } from '../lib/nativeDevices';
 import { appendOsNotification, markAppNotificationsRead, getUnreadCountByApp } from '../lib/notifications';
 import { computeMotionSystemVars } from '../lib/physics';
 import { loadRecentFiles, recordRecentFile } from '../lib/recents';
+import { detectRuntimeEnvironment, readPwaLaunchIntent } from '../lib/runtimeAdapter';
 import { playOsSound, type SoundKind } from '../lib/sound';
 import { NOS_VERSION } from '../lib/staticMode';
 import { applyWaitingSwUpdate } from '../lib/swUpdates';
@@ -32,6 +33,7 @@ import {
   computeSnapBounds,
   getMruWindowIds,
 } from '../lib/windowManager';
+import { useDisplayTier } from '../hooks/useShellMode';
 import { useWindowManager } from '../hooks/useWindowManager';
 import { resolveFontScale } from '../lib/securityPolicy';
 import { agentBroker } from '../services/agentBroker';
@@ -80,6 +82,7 @@ import { type MacMenuId } from './shell/MacMenuBar';
 import { WindowSwitcher } from './shell/WindowSwitcher';
 import { DesktopWidgetsLayer } from './widgets/DesktopWidgets';
 import { WidgetGalleryModal } from './widgets/WidgetGalleryModal';
+import { DesktopShellLayout, MobileShell, TabletShell } from './shells';
 
 interface DesktopShellProps {
   user: PublicUser;
@@ -161,6 +164,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   const [closingIds, setClosingIds] = useState<Record<string, boolean>>({});
   const [sessionLocked, setSessionLocked] = useState(() => agentBroker.getState().sessionLocked);
   const [bounceAppId, setBounceAppId] = useState<AppId | null>(null);
+  const [tabletSplitActive, setTabletSplitActive] = useState(false);
   const prevMinimizedRef = useRef<Record<string, boolean>>({});
   const lastActivityRef = useRef<number>(Date.now());
 
@@ -464,6 +468,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
     root.setAttribute('data-physics', settings.physicsPreset || 'expressive');
     root.setAttribute('data-expression', settings.motionExpression || 'expressive');
     root.setAttribute('data-emotion', settings.motionEmotion || 'focused');
+    root.setAttribute('data-runtime-env', detectRuntimeEnvironment());
     root.classList.toggle('nos-reduced-motion', Boolean(settings.reducedMotion));
 
     const clampedBlur = clampBackdropBlur(settings.backdropBlurPx);
@@ -479,15 +484,16 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
       document.documentElement.style.removeProperty('--nos-blur');
     }
 
-    // Continuous Glass Transparency / Opacity slider override (Clear 50% / Smooth 75% / Solid 95%)
+    // Continuous Glass Transparency / Opacity slider override (Clear 72% / Smooth 88% / Solid 97%)
     const rootStyle = document.documentElement.style;
     if (typeof settings.glassOpacity === 'number' && Number.isFinite(settings.glassOpacity)) {
       const alpha = Math.max(0.35, Math.min(1, settings.glassOpacity / 100));
-      const strongAlpha = Math.min(0.99, alpha + (1 - alpha) * 0.34);
+      const windowStrongAlpha = Math.min(0.99, alpha + (1 - alpha) * 0.48);
+      const menuStrongAlpha = Math.max(0.88, Math.min(0.99, alpha + (1 - alpha) * 0.62));
       rootStyle.setProperty('--nos-window-alpha', alpha.toFixed(2));
-      rootStyle.setProperty('--nos-window-strong-alpha', strongAlpha.toFixed(2));
+      rootStyle.setProperty('--nos-window-strong-alpha', windowStrongAlpha.toFixed(2));
       rootStyle.setProperty('--nos-glass-alpha', alpha.toFixed(2));
-      rootStyle.setProperty('--nos-glass-strong-alpha', strongAlpha.toFixed(2));
+      rootStyle.setProperty('--nos-glass-strong-alpha', menuStrongAlpha.toFixed(2));
     } else {
       rootStyle.removeProperty('--nos-window-alpha');
       rootStyle.removeProperty('--nos-window-strong-alpha');
@@ -794,22 +800,22 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
     };
   }, [notify]);
 
-  // PWA Launch Handlers: shortcuts (?open=), protocol (?uri=), share target (?title=&text=&url=), and file launchQueue
+  // PWA Launch Handlers: shortcuts (?open=), protocol (?uri=web+nos:...), share target (?title=&text=&url=), and file launchQueue
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const openParam = params.get('open');
+    const intent = readPwaLaunchIntent(window.location.search);
     const uriParam = params.get('uri');
     const shareTitle = params.get('title');
     const shareText = params.get('text');
     const shareUrl = params.get('url');
     let consumed = false;
 
-    if (openParam && openParam in APP_MAP) {
-      openApp(openParam as AppId);
+    if (intent?.appId) {
+      openApp(intent.appId, intent.args);
       consumed = true;
     }
 
-    if (uriParam) {
+    if (uriParam && !intent?.appId) {
       notify(`Handled protocol link: ${uriParam}`, 'info', 'settings');
       consumed = true;
     }
@@ -817,8 +823,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
     if (shareTitle || shareText || shareUrl) {
       const payload = [shareTitle, shareText, shareUrl].filter(Boolean).join('\n');
       clipboardService.recordText(payload, 'Shared to nOS');
-      notify('Received shared content in clipboard history.', 'success', 'textpad');
-      openApp('textpad');
+      notify('Received shared content in clipboard history.', 'success', intent?.appId || 'textpad');
       consumed = true;
     }
 
@@ -1204,7 +1209,9 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
     return ordered;
   }, [settings.pinnedApps, wm.windows]);
 
+  const displayTier = useDisplayTier();
   const isMobile = wm.layoutMode === 'mobile';
+  const runtimeEnv = useMemo(() => detectRuntimeEnvironment(), []);
   const isStandalone = useMemo(() => {
     if (typeof window === 'undefined') return false;
     return (
@@ -1213,6 +1220,11 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
       Boolean((navigator as { standalone?: boolean }).standalone)
     );
   }, []);
+  useEffect(() => {
+    document.documentElement.setAttribute('data-display-tier', displayTier);
+    document.documentElement.setAttribute('data-pwa-standalone', isStandalone ? 'true' : 'false');
+    document.documentElement.setAttribute('data-density', settings.density || 'default');
+  }, [displayTier, isStandalone, settings.density]);
   const activeSnapPreviewZone: SnapPreviewZone = wm.snapPreviewZone || hoverSnapZone;
   const activeSnapPreviewSource: 'drag' | 'hover' = wm.snapPreviewZone ? 'drag' : 'hover';
   const snapOverlayBounds = useMemo(() => {
@@ -1225,9 +1237,10 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   useEffect(() => {
     setNativeAppBadge(totalUnread);
   }, [totalUnread]);
+  const iconCellHeight = displayTier === 'ultrawide' || displayTier === 'large-desktop' ? 98 : 92;
   const desktopRows = useMemo(
-    () => computeDesktopIconRows(wm.workspaceSize.height, 92, 24),
-    [wm.workspaceSize.height]
+    () => computeDesktopIconRows(wm.workspaceSize.height, iconCellHeight, 24),
+    [wm.workspaceSize.height, iconCellHeight]
   );
 
   return (
@@ -1353,13 +1366,6 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
         }}
       />
 
-      {!online && (
-        <div className="nos-no-print fixed left-1/2 top-12 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-xl border border-amber-400/40 bg-amber-950/85 px-3.5 py-1.5 text-xs text-amber-100 backdrop-blur-md">
-          <WifiOff className="h-3.5 w-3.5" />
-          Offline — local OPFS & cached shell remain active.
-        </div>
-      )}
-
       <main
         ref={workspaceRef}
         id="nos-workspace"
@@ -1376,6 +1382,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
       >
         <DesktopGrid
           isMobile={isMobile}
+          displayTier={displayTier}
           theme={settings.theme}
           wallpaper={settings.wallpaper}
           desktopRows={desktopRows}
@@ -1422,49 +1429,100 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
           />
         )}
 
-        {wm.windows.map((win) => {
-          if (clampWorkspaceIndex(win.workspace) !== wm.activeWorkspace) return null;
-          if (win.minimized && !minimizingIds[win.id]) return null;
-          return (
-            <WindowFrame
-              key={win.id}
-              win={win}
-              isFocused={wm.focusedId === win.id}
-              isMobile={isMobile}
-              isInteracting={wm.interactingWindowId === win.id}
-              isMinimizing={Boolean(minimizingIds[win.id])}
-              isRestoring={Boolean(restoringIds[win.id])}
-              isClosing={Boolean(closingIds[win.id])}
-              layoutMode={wm.layoutMode}
-              user={user}
-              settings={settings}
-              windowManagerBridge={
-                win.appId === 'taskmgr' || win.appId === 'terminal' ? wm.windowManagerBridge : undefined
-              }
-              onFocus={wm.focusWindow}
-              onStartMove={wm.handleStartMove}
-              onStartResize={wm.handleStartResize}
-              onOpenApp={openApp}
-              onSnap={wm.snapWindow}
-              onMoveToWorkspace={wm.moveWindowToWorkspace}
-              onHandoffWindow={handleHandoffWindow}
-              onPreviewSnapZone={setHoverSnapZone}
-              onMinimize={handleAnimatedMinimize}
-              onToggleMaximize={wm.toggleMaximize}
-              onClose={handleAnimatedClose}
-              onResetBounds={wm.resetWindowBounds}
-              onTileWindows={wm.tileVisibleWindows}
-              onTitleChange={wm.setTitle}
-              onWindowError={wm.handleWindowError}
-              onWindowRecover={wm.handleWindowRecover}
-              updateSettings={applyThemeSettings}
-              recordRecent={recordRecent}
-              notify={notify}
-              playSound={playSound}
-              onSignOut={onSignOut}
-            />
+        {(() => {
+          const workspaceWindows = wm.windows.filter(
+            (w) => clampWorkspaceIndex(w.workspace) === wm.activeWorkspace && (!w.minimized || minimizingIds[w.id])
           );
-        })}
+          const windowElements = wm.windows.map((win) => {
+            if (clampWorkspaceIndex(win.workspace) !== wm.activeWorkspace) return null;
+            if (win.minimized && !minimizingIds[win.id]) return null;
+            return (
+              <WindowFrame
+                key={win.id}
+                win={win}
+                isFocused={wm.focusedId === win.id}
+                isMobile={isMobile}
+                isInteracting={wm.interactingWindowId === win.id}
+                isMinimizing={Boolean(minimizingIds[win.id])}
+                isRestoring={Boolean(restoringIds[win.id])}
+                isClosing={Boolean(closingIds[win.id])}
+                layoutMode={wm.layoutMode}
+                user={user}
+                settings={settings}
+                windowManagerBridge={
+                  win.appId === 'taskmgr' || win.appId === 'terminal' ? wm.windowManagerBridge : undefined
+                }
+                onFocus={wm.focusWindow}
+                onStartMove={wm.handleStartMove}
+                onStartResize={wm.handleStartResize}
+                onOpenApp={openApp}
+                onSnap={wm.snapWindow}
+                onMoveToWorkspace={wm.moveWindowToWorkspace}
+                onHandoffWindow={handleHandoffWindow}
+                onPreviewSnapZone={setHoverSnapZone}
+                onMinimize={handleAnimatedMinimize}
+                onToggleMaximize={wm.toggleMaximize}
+                onClose={handleAnimatedClose}
+                onResetBounds={wm.resetWindowBounds}
+                onTileWindows={wm.tileVisibleWindows}
+                onTitleChange={wm.setTitle}
+                onWindowError={wm.handleWindowError}
+                onWindowRecover={wm.handleWindowRecover}
+                updateSettings={applyThemeSettings}
+                recordRecent={recordRecent}
+                notify={notify}
+                playSound={playSound}
+                onSignOut={onSignOut}
+              />
+            );
+          });
+
+          if (displayTier === 'compact-mobile' || displayTier === 'mobile') {
+            return (
+              <MobileShell
+                activeWindows={workspaceWindows}
+                focusedId={wm.focusedId}
+                onFocusWindow={wm.focusWindow}
+                onShowHome={() => {
+                  workspaceWindows.forEach((w) => handleAnimatedMinimize(w.id));
+                }}
+              >
+                {windowElements}
+              </MobileShell>
+            );
+          }
+
+          if (displayTier === 'tablet') {
+            return (
+              <TabletShell
+                activeWindows={workspaceWindows}
+                focusedId={wm.focusedId}
+                splitActive={tabletSplitActive}
+                onFocusWindow={wm.focusWindow}
+                onToggleSplit={() => {
+                  const next = !tabletSplitActive;
+                  setTabletSplitActive(next);
+                  if (next && workspaceWindows.length >= 2) {
+                    const primary = workspaceWindows.find((w) => w.id === wm.focusedId) || workspaceWindows[0];
+                    const secondary = workspaceWindows.find((w) => w.id !== primary.id);
+                    wm.snapWindow(primary.id, 'left');
+                    if (secondary) wm.snapWindow(secondary.id, 'right');
+                  } else if (!next && wm.focusedId) {
+                    wm.toggleMaximize(wm.focusedId);
+                  }
+                }}
+              >
+                {windowElements}
+              </TabletShell>
+            );
+          }
+
+          return (
+            <DesktopShellLayout stageManagerEnabled={Boolean(settings.stageManagerEnabled)}>
+              {windowElements}
+            </DesktopShellLayout>
+          );
+        })()}
         {!isMobile && (
           <SnapPreviewGhost
             zone={activeSnapPreviewZone}
@@ -1533,6 +1591,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
         focusedWindow={wm.focusedWindow}
         unreadByApp={unreadByApp}
         isMobile={isMobile}
+        displayTier={displayTier}
         settings={settings}
         dockMenu={dockMenu}
         trashCount={trashCount}
@@ -1679,17 +1738,17 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
             </div>
             <h2 className="mt-3 text-lg font-semibold tracking-tight">nOS Desktop</h2>
             <p className="font-mono-tabular mt-0.5 text-[11px] text-[var(--nos-muted)]">
-              Version {systemInfo?.version || NOS_VERSION} · {systemInfo?.nodeVersion || 'Web Runtime'}
+              Version {systemInfo?.version || NOS_VERSION} · {runtimeEnv} · {displayTier}
             </p>
             <p className="mt-3 text-xs leading-relaxed text-[var(--nos-muted)]">
-              Adaptive glass desktop operating system with free OpenStreetMap 3D &amp; Satellite maps, macOS-style menu bar, expressive spring physics, and offline-ready PWA shell.
+              Adaptive Samsung AI Fluid desktop operating system with free OpenStreetMap 3D &amp; Satellite maps, macOS-style menu bar, expressive spring physics, and offline-ready PWA shell.
             </p>
             <div className="mt-4 grid grid-cols-2 gap-2 text-left text-[11px]">
-              <div className="rounded-xl border border-[var(--nos-border)] bg-white/[0.03] px-3 py-2">
+              <div className="nos-card-surface rounded-xl px-3 py-2">
                 <div className="text-[10px] text-[var(--nos-muted)]">Theme</div>
                 <div className="font-medium capitalize">{settings.theme} · {settings.glassMode}</div>
               </div>
-              <div className="rounded-xl border border-[var(--nos-border)] bg-white/[0.03] px-3 py-2">
+              <div className="nos-card-surface rounded-xl px-3 py-2">
                 <div className="text-[10px] text-[var(--nos-muted)]">Motion</div>
                 <div className="font-medium capitalize">{settings.reducedMotion ? 'Reduced' : settings.physicsPreset || 'Expressive'}</div>
               </div>

@@ -25,6 +25,7 @@ import {
   type CapabilityConsentRequest,
 } from '../components/shell/CapabilityConsentModal';
 import type { NosLaunchIntent } from '../sdk/index';
+import { SandboxRpcGate } from '../core/pluginSandbox';
 
 export const WebAppHostApp: React.FC<AppRuntimeProps> = ({
   args,
@@ -45,6 +46,7 @@ export const WebAppHostApp: React.FC<AppRuntimeProps> = ({
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const portRef = useRef<MessagePort | null>(null);
   const nonceRef = useRef<string>(createBridgeNonce());
+  const rpcGateRef = useRef<SandboxRpcGate>(new SandboxRpcGate());
   const scheme: 'light' | 'dark' = isLightTheme(settings.theme) ? 'light' : 'dark';
 
   const pendingIntent: NosLaunchIntent | null = useMemo(() => {
@@ -133,6 +135,22 @@ export const WebAppHostApp: React.FC<AppRuntimeProps> = ({
       replyFn: (reply: unknown) => void
     ) => {
       if (!pkg) return;
+      const gateErr = rpcGateRef.current.checkTraffic(raw, {
+        pluginId: `webapp:${pkg.id}`,
+        grantedCapabilities: [],
+        maxPayloadBytes: 64 * 1024,
+        maxRequestsPerMinute: 120,
+      });
+      if (gateErr && !gateErr.ok) {
+        notify(`${pkg.name}: ${gateErr.reason}`, 'warning', 'webapp');
+        replyFn({
+          __nosSdk: true,
+          id: raw.id,
+          ok: false,
+          error: gateErr.reason,
+        });
+        return;
+      }
       const reply = await handleNosSdkRequest(raw, {
         appId: pkg.id,
         title: pkg.name,

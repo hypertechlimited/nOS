@@ -147,7 +147,8 @@ export const AiModelsSection: React.FC<{
   return (
     <div className="space-y-4">
       {/* Device Inference Readiness */}
-      <div className="rounded-2xl border border-[var(--nos-border)] bg-[var(--nos-fill)] p-4">
+      <div className="nos-ai-fluid-surface relative overflow-hidden rounded-[20px] p-4">
+        <div className="nos-ai-fluid-bar absolute inset-x-0 top-0" aria-hidden="true" />
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="flex items-start gap-2.5">
             <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--nos-primary)]/20 text-[var(--nos-primary)]">
@@ -161,24 +162,24 @@ export const AiModelsSection: React.FC<{
             </div>
           </div>
           {support && (
-            <span className="rounded-full border border-[var(--nos-border)] bg-black/20 px-2.5 py-1 font-mono-tabular text-[10px] font-semibold uppercase tracking-wide text-[var(--nos-text)]">
+            <span className="rounded-full border border-[var(--nos-border)] bg-[var(--nos-card-elevated)] px-2.5 py-1 font-mono-tabular text-[10px] font-semibold uppercase tracking-wide text-[var(--nos-text)]">
               Tier: {support.recommendedTier}
             </span>
           )}
         </div>
         {support && (
           <div className="mt-3 grid grid-cols-1 gap-2 text-[11px] sm:grid-cols-3">
-            <div className="rounded-xl border border-[var(--nos-border)] bg-black/15 px-3 py-2">
+            <div className="nos-card-elevated rounded-xl px-3 py-2">
               <div className="text-[var(--nos-muted)]">WebGPU</div>
               <div className="mt-0.5 font-semibold">{support.webgpu ? 'Available' : 'Unavailable'}</div>
             </div>
-            <div className="rounded-xl border border-[var(--nos-border)] bg-black/15 px-3 py-2">
+            <div className="nos-card-elevated rounded-xl px-3 py-2">
               <div className="text-[var(--nos-muted)]">Device Memory</div>
               <div className="mt-0.5 font-mono-tabular font-semibold">
                 {support.deviceMemoryGb ? `~${support.deviceMemoryGb} GB` : 'Unknown'}
               </div>
             </div>
-            <div className="rounded-xl border border-[var(--nos-border)] bg-black/15 px-3 py-2">
+            <div className="nos-card-elevated rounded-xl px-3 py-2">
               <div className="text-[var(--nos-muted)]">Free Browser Storage</div>
               <div className="mt-0.5 font-mono-tabular font-semibold">
                 {support.storageAvailableMb !== null ? `${support.storageAvailableMb} MB` : 'Unknown'}
@@ -191,7 +192,7 @@ export const AiModelsSection: React.FC<{
       {/* Register BYOK / Ollama Provider */}
       <form
         onSubmit={handleAddProvider}
-        className="space-y-3 rounded-2xl border border-[var(--nos-border)] bg-[var(--nos-fill)] p-4"
+        className="nos-card-surface space-y-3 rounded-[20px] p-4"
       >
         <div className="flex items-center gap-2">
           <KeyRound className="h-4 w-4 text-[var(--nos-primary)]" />
@@ -273,7 +274,7 @@ export const AiModelsSection: React.FC<{
       </form>
 
       {/* Registered Providers */}
-      <div className="space-y-2 rounded-2xl border border-[var(--nos-border)] bg-[var(--nos-fill)] p-4">
+      <div className="nos-card-surface space-y-2 rounded-[20px] p-4">
         <div className="flex items-center gap-2">
           <Server className="h-4 w-4 text-[var(--nos-primary)]" />
           <h3 className="text-sm font-semibold text-[var(--nos-text)]">Registered Providers ({registry.providers.length})</h3>
@@ -287,7 +288,7 @@ export const AiModelsSection: React.FC<{
             {registry.providers.map((p) => (
               <div
                 key={p.id}
-                className="flex flex-col gap-2 rounded-xl border border-[var(--nos-border)] bg-black/15 p-3 sm:flex-row sm:items-center sm:justify-between"
+                className="nos-card-elevated flex flex-col gap-2 rounded-xl p-3 sm:flex-row sm:items-center sm:justify-between"
               >
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -337,14 +338,14 @@ export const AiModelsSection: React.FC<{
       </div>
 
       {/* Task Routing */}
-      <div className="space-y-2 rounded-2xl border border-[var(--nos-border)] bg-[var(--nos-fill)] p-4">
+      <div className="nos-card-surface space-y-2 rounded-[20px] p-4">
         <div className="flex items-center gap-2">
           <Sparkles className="h-4 w-4 text-[var(--nos-primary)]" />
           <h3 className="text-sm font-semibold text-[var(--nos-text)]">Task Routing</h3>
         </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {TASK_ROUTES.map((route) => (
-            <label key={route.id} className="rounded-xl border border-[var(--nos-border)] bg-black/15 p-2.5 text-[11px]">
+            <label key={route.id} className="nos-card-elevated rounded-xl p-2.5 text-[11px]">
               <div className="font-semibold text-[var(--nos-text)]">{route.label}</div>
               <div className="mt-0.5 text-[10px] text-[var(--nos-muted)]">{route.desc}</div>
               <select
@@ -368,7 +369,7 @@ export const AiModelsSection: React.FC<{
       </div>
 
       {/* Opt-In Light On-Device Models */}
-      <div className="space-y-2.5 rounded-2xl border border-[var(--nos-border)] bg-[var(--nos-fill)] p-4">
+      <div className="nos-card-surface space-y-2.5 rounded-[20px] p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Download className="h-4 w-4 text-[var(--nos-primary)]" />
@@ -378,7 +379,7 @@ export const AiModelsSection: React.FC<{
         </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {LIGHT_LOCAL_MODEL_CATALOG.map((m) => (
-            <div key={m.id} className="flex flex-col justify-between rounded-xl border border-[var(--nos-border)] bg-black/15 p-3">
+            <div key={m.id} className="nos-card-elevated flex flex-col justify-between rounded-xl p-3">
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-1">
                   <span className="text-xs font-semibold text-[var(--nos-text)]">{m.name}</span>

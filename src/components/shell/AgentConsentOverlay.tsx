@@ -22,7 +22,8 @@ export const AgentConsentOverlay: React.FC = () => {
       aria-modal="true"
       aria-labelledby="nos-agent-consent-title"
     >
-      <div className="nos-glass-strong nos-panel-enter w-full max-w-md rounded-3xl border border-[var(--nos-border)] p-5 shadow-2xl">
+      <div className="nos-glass-strong nos-panel-enter relative w-full max-w-md overflow-hidden rounded-[24px] border border-[var(--nos-border-strong)] p-5 shadow-2xl">
+        <div className="nos-ai-fluid-bar absolute inset-x-0 top-0" aria-hidden="true" />
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div
@@ -53,7 +54,7 @@ export const AgentConsentOverlay: React.FC = () => {
           </button>
         </div>
 
-        <div className="mt-4 space-y-2 rounded-2xl border border-[var(--nos-border)] bg-white/[0.04] p-3 text-xs">
+        <div className="nos-card-surface mt-4 space-y-2 rounded-2xl p-3 text-xs">
           <div className="flex items-center justify-between">
             <span className="text-[var(--nos-muted)]">Requested scope</span>
             <span

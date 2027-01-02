@@ -1,0 +1,124 @@
+{
+  "settingsVersion": 3,
+  "theme": "liquid",
+  "glassMode": "solid",
+  "wallpaper": "vector:orbital",
+  "soundEnabled": true,
+  "soundVolume": 0.72,
+  "soundPack": "crystal",
+  "reducedMotion": false,
+  "pinnedApps": [
+    "files",
+    "textpad",
+    "terminal",
+    "calculator",
+    "calendar",
+    "clock",
+    "settings",
+    "taskmgr",
+    "preview",
+    "video",
+    "appstore",
+    "browser"
+  ],
+  "fluidLighting": true,
+  "physicsPreset": "expressive",
+  "motionExpression": "expressive",
+  "motionEmotion": "focused",
+  "motionSpeed": 1,
+  "seedMode": "theme",
+  "avatar": {
+    "kind": "preset",
+    "value": "orbit"
+  },
+  "locale": {
+    "region": "local",
+    "hour12": false,
+    "showSeconds": false,
+    "showBsDate": true,
+    "worldClocks": [
+      "Asia/Kathmandu",
+      "UTC",
+      "America/New_York",
+      "Asia/Tokyo"
+    ]
+  },
+  "weather": {
+    "lat": 27.7172,
+    "lon": 85.324,
+    "label": "Kathmandu",
+    "unit": "c",
+    "source": "manual"
+  },
+  "brightness": 100,
+  "nightLight": false,
+  "nightLightStrength": 45,
+  "doNotDisturb": false,
+  "uiScale": 100,
+  "mouse": {
+    "pointerSize": "normal",
+    "pointerSpeed": 1,
+    "naturalScroll": true,
+    "doubleClickMs": 320,
+    "primaryButton": "left",
+    "hapticFeedback": true
+  },
+  "keyboard": {
+    "layout": "en-US",
+    "repeatDelayMs": 300,
+    "repeatRate": 30,
+    "focusOutline": true,
+    "shortcutHints": true
+  },
+  "printer": {
+    "paperSize": "A4",
+    "orientation": "portrait",
+    "colorMode": "color",
+    "includeBackground": false
+  },
+  "accessibility": {
+    "highContrast": false,
+    "largeText": false,
+    "boldText": false
+  },
+  "showWidgets": true,
+  "showDockTrash": true,
+  "animateIcons": true,
+  "colorScheme": "auto",
+  "shellProfile": "hybrid",
+  "stageManagerEnabled": false,
+  "autoTilingEnabled": false,
+  "continuityTarget": "desktop",
+  "fontSizePreset": "md",
+  "appFontSizes": {
+    "terminal": 12,
+    "editor": 13,
+    "reader": 14
+  },
+  "windowAnimation": "spring",
+  "windowCloseAnimation": "genie",
+  "powerProfile": "balanced",
+  "ecoAutoMinimalMotion": true,
+  "ecoReduceBlur": true,
+  "ecoAutoHibernateIdle": true,
+  "autoRestoreBalancedOnAC": true,
+  "autoEcoEnabled": true,
+  "autoEcoThresholdPercent": 20,
+  "collapsedControlGroups": [],
+  "collapsedSettingsSidebar": false,
+  "dockAutoCollapse": false,
+  "focusTopBar": false,
+  "agentSecurity": {
+    "readOnlySafeMode": true,
+    "allowedTools": {},
+    "vfsPathLocks": [
+      "home:/Documents",
+      "home:/Notes",
+      "home:/Downloads"
+    ],
+    "redactSecrets": true,
+    "autoLockMinutes": 15,
+    "securityPreset": "guided"
+  },
+  "glassOpacity": 100
+}

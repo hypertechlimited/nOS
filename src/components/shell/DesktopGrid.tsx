@@ -11,11 +11,13 @@ import {
   Trash2,
 } from 'lucide-react';
 import { APP_REGISTRY, findAppForFile } from '../../lib/apps';
+import type { DisplayTier } from '../../hooks/useShellMode';
 import type { AppId, ThemeId, VfsEntry, WindowLaunchArgs, WrappedPwaPackage } from '../../types/os';
 import { AppIconBadge } from '../AppIconBadge';
 
 interface DesktopGridProps {
   isMobile: boolean;
+  displayTier?: DisplayTier;
   theme: ThemeId;
   wallpaper: string;
   desktopRows: number;
@@ -39,6 +41,7 @@ interface DesktopGridProps {
 
 export const DesktopGrid: React.FC<DesktopGridProps> = ({
   isMobile,
+  displayTier = 'desktop',
   theme,
   wallpaper,
   desktopRows,
@@ -64,6 +67,12 @@ export const DesktopGrid: React.FC<DesktopGridProps> = ({
   const labelClass = darkLabelOnLight
     ? 'rounded-md bg-white/75 px-1.5 py-0.5 text-slate-900 font-semibold shadow-sm backdrop-blur-sm'
     : 'rounded-md bg-slate-950/48 px-1.5 py-0.5 text-white font-medium [text-shadow:0_1px_2px_rgba(0,0,0,0.85)] backdrop-blur-[2px]';
+  const tileWidthCls =
+    displayTier === 'large-desktop' || displayTier === 'ultrawide' ? 'w-24' : 'w-20';
+  const mobileGridCls =
+    displayTier === 'mobile'
+      ? 'grid-cols-4 gap-3 pt-4 pb-6 justify-items-center'
+      : 'grid-cols-3 gap-2.5 pt-4 pb-6 justify-items-center';
 
   return (
     <>
@@ -75,7 +84,7 @@ export const DesktopGrid: React.FC<DesktopGridProps> = ({
         <div
           className={`nos-desktop-icons grid p-3 ${
             isMobile
-              ? 'grid-cols-3 gap-3 pt-4 pb-6 justify-items-center'
+              ? mobileGridCls
               : 'w-max min-w-fit grid-flow-col gap-x-3 gap-y-1.5'
           }`}
           style={
@@ -99,7 +108,7 @@ export const DesktopGrid: React.FC<DesktopGridProps> = ({
                 e.stopPropagation();
                 onAppContextMenu(app.id, e.clientX, e.clientY);
               }}
-              className="nos-desktop-item nos-desktop-icon-anim group flex w-20 flex-col items-center gap-1 rounded-2xl p-2 text-center hover:bg-[var(--nos-fill-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--nos-primary)]/70"
+              className={`nos-desktop-item nos-desktop-icon-anim group flex ${tileWidthCls} min-h-[44px] flex-col items-center gap-1 rounded-2xl p-2 text-center hover:bg-[var(--nos-fill-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--nos-primary)]/70`}
               title={`${app.name} (Right-click for options)`}
             >
               <span className="nos-icon-badge-wrap">
@@ -200,7 +209,7 @@ export const DesktopGrid: React.FC<DesktopGridProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenEntry(desktopMenu.entry!)}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-white/10"
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--nos-fill-hover)]"
               >
                 <Folder className="h-3.5 w-3.5 text-[var(--nos-primary)]" />
                 Open
@@ -213,7 +222,7 @@ export const DesktopGrid: React.FC<DesktopGridProps> = ({
                     onSetMenu(null);
                     onOpenApp('textpad', { path: p });
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-white/10"
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--nos-fill-hover)]"
                 >
                   <FilePlus2 className="h-3.5 w-3.5 text-[var(--nos-primary)]" />
                   Edit in Textpad
@@ -222,7 +231,7 @@ export const DesktopGrid: React.FC<DesktopGridProps> = ({
               <button
                 type="button"
                 onClick={() => onRenameEntry(desktopMenu.entry!)}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-white/10"
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--nos-fill-hover)]"
               >
                 <Edit3 className="h-3.5 w-3.5" />
                 Rename
@@ -230,7 +239,7 @@ export const DesktopGrid: React.FC<DesktopGridProps> = ({
               <button
                 type="button"
                 onClick={() => onDeleteEntry(desktopMenu.entry!)}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-red-400 hover:bg-red-500/15"
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--nos-text-danger)] hover:bg-[var(--nos-danger-soft)]"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 Move to Trash
@@ -241,7 +250,7 @@ export const DesktopGrid: React.FC<DesktopGridProps> = ({
               <button
                 type="button"
                 onClick={onNewFolder}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-white/10"
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--nos-fill-hover)]"
               >
                 <FolderPlus className="h-3.5 w-3.5 text-[var(--nos-primary)]" />
                 New Folder
@@ -249,7 +258,7 @@ export const DesktopGrid: React.FC<DesktopGridProps> = ({
               <button
                 type="button"
                 onClick={onNewFile}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-white/10"
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--nos-fill-hover)]"
               >
                 <FilePlus2 className="h-3.5 w-3.5 text-[var(--nos-primary)]" />
                 New Text File
@@ -261,7 +270,7 @@ export const DesktopGrid: React.FC<DesktopGridProps> = ({
                   onSetMenu(null);
                   onRefreshDesktop();
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-white/10"
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--nos-fill-hover)]"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
                 Refresh Desktop
@@ -272,7 +281,7 @@ export const DesktopGrid: React.FC<DesktopGridProps> = ({
                   onSetMenu(null);
                   onOpenApp('terminal', { path: 'home:/Desktop' }, { forceNewWindow: true });
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-white/10"
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--nos-fill-hover)]"
               >
                 <TermIcon className="h-3.5 w-3.5" />
                 Open Terminal Here
@@ -283,7 +292,7 @@ export const DesktopGrid: React.FC<DesktopGridProps> = ({
                   onSetMenu(null);
                   onOpenApp('files', { path: 'home:/Desktop' });
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-white/10"
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--nos-fill-hover)]"
               >
                 <Folder className="h-3.5 w-3.5" />
                 Open Desktop Folder
@@ -295,7 +304,7 @@ export const DesktopGrid: React.FC<DesktopGridProps> = ({
                   onSetMenu(null);
                   onTileWindows();
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-white/10"
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--nos-fill-hover)]"
               >
                 <LayoutGrid className="h-3.5 w-3.5" />
                 Tile Open Windows
@@ -307,7 +316,7 @@ export const DesktopGrid: React.FC<DesktopGridProps> = ({
                     onSetMenu(null);
                     onOpenWidgets();
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-white/10"
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--nos-fill-hover)]"
                 >
                   <LayoutGrid className="h-3.5 w-3.5 text-[var(--nos-primary)]" />
                   Desktop Widgets…
@@ -319,7 +328,7 @@ export const DesktopGrid: React.FC<DesktopGridProps> = ({
                   onSetMenu(null);
                   onOpenApp('settings', { tab: 'wallpaper' });
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-white/10"
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--nos-fill-hover)]"
               >
                 <Paintbrush className="h-3.5 w-3.5" />
                 Personalize

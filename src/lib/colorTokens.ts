@@ -8,7 +8,7 @@ import {
   rgbToHsl,
   hslToRgb,
 } from './colorExtract.ts';
-import { getThemeMeta } from './themes.ts';
+import { getThemeMeta, THEME_IDS } from './themes.ts';
 
 export type TonalStop = 50 | 100 | 200 | 300 | 400 | 500 | 600 | 700 | 800 | 900 | 950;
 export type TonalRamp = Record<TonalStop, string>;
@@ -48,6 +48,18 @@ export interface SystemColorTokens {
     infoText: string;
     infoSoft: string;
   };
+  roles: {
+    onSurface: string;
+    onSurfaceMuted: string;
+    primaryContainer: string;
+    onPrimaryContainer: string;
+    secondaryContainer: string;
+    onSecondaryContainer: string;
+    outline: string;
+    outlineVariant: string;
+    inverseSurface: string;
+    inverseOnSurface: string;
+  };
   ramps: {
     primary: TonalRamp;
     accent: TonalRamp;
@@ -57,8 +69,22 @@ export interface SystemColorTokens {
     accentFgOnAccent: number;
     primaryOnSurface: number;
     textOnSurface: number;
+    mutedOnSurface: number;
+    onPrimaryContainer: number;
+    inverseOnInverse: number;
   };
   cssVars: Record<string, string>;
+}
+
+export interface ThemeContrastAuditEntry {
+  theme: ThemeId;
+  isLight: boolean;
+  textOnSurface: number;
+  mutedOnSurface: number;
+  primaryFgOnPrimary: number;
+  onPrimaryContainer: number;
+  inverseOnInverse: number;
+  passAllAA: boolean;
 }
 
 function clamp(n: number, min: number, max: number): number {
@@ -267,6 +293,50 @@ export function buildSystemColorTokens(options: BuildTokensOptions): SystemColor
   const primaryRamp = generateTonalScale(primary);
   const accentRamp = generateTonalScale(accent);
 
+  // Full semantic color roles enforcing WCAG AA contrast across container, muted, and inverse pairs
+  const onSurface = ensureAccessibleColor(meta.textHex, s1, isLight, highContrast ? 9.0 : 7.0);
+  const rawMuted = isLight ? mixHex(onSurface, s1, 0.34) : mixHex(onSurface, s1, 0.30);
+  const onSurfaceMuted = ensureAccessibleColor(rawMuted, s2, isLight, highContrast ? 5.5 : 4.5);
+
+  const primaryContainer = isLight
+    ? mixHex(primary, '#ffffff', 0.84)
+    : mixHex(primary, s0, 0.72);
+  const onPrimaryContainer = ensureAccessibleColor(
+    isLight ? primaryRamp[800] : primaryRamp[100],
+    primaryContainer,
+    isLight,
+    highContrast ? 6.5 : 4.8
+  );
+
+  const secondaryContainer = isLight
+    ? mixHex(accent, '#ffffff', 0.85)
+    : mixHex(accent, s0, 0.74);
+  const onSecondaryContainer = ensureAccessibleColor(
+    isLight ? accentRamp[800] : accentRamp[100],
+    secondaryContainer,
+    isLight,
+    highContrast ? 6.5 : 4.8
+  );
+
+  const outline = isLight ? mixHex(s1, '#0f172a', 0.32) : mixHex(s1, '#f8fafc', 0.28);
+  const outlineVariant = isLight ? mixHex(s1, '#0f172a', 0.14) : mixHex(s1, '#f8fafc', 0.14);
+
+  const inverseSurface = isLight ? '#141a26' : '#f1f5f9';
+  const inverseOnSurface = pickAccessibleForeground(inverseSurface, ['#0b1220', '#f8fafc']).hex;
+
+  const roles = {
+    onSurface,
+    onSurfaceMuted,
+    primaryContainer,
+    onPrimaryContainer,
+    secondaryContainer,
+    onSecondaryContainer,
+    outline,
+    outlineVariant,
+    inverseSurface,
+    inverseOnSurface,
+  };
+
   const cssVars: Record<string, string> = {
     '--nos-primary': primary,
     '--nos-primary-hover': primaryHover,
@@ -284,6 +354,16 @@ export function buildSystemColorTokens(options: BuildTokensOptions): SystemColor
     '--nos-surface-2': s2,
     '--nos-surface-3': s3,
     '--nos-surface-4': s4,
+    '--nos-on-surface': roles.onSurface,
+    '--nos-on-surface-muted': roles.onSurfaceMuted,
+    '--nos-primary-container': roles.primaryContainer,
+    '--nos-on-primary-container': roles.onPrimaryContainer,
+    '--nos-secondary-container': roles.secondaryContainer,
+    '--nos-on-secondary-container': roles.onSecondaryContainer,
+    '--nos-outline': roles.outline,
+    '--nos-outline-variant': roles.outlineVariant,
+    '--nos-inverse-surface': roles.inverseSurface,
+    '--nos-inverse-on-surface': roles.inverseOnSurface,
     '--nos-success': semantic.success,
     '--nos-text-success': semantic.successText,
     '--nos-success-soft': semantic.successSoft,
@@ -300,15 +380,27 @@ export function buildSystemColorTokens(options: BuildTokensOptions): SystemColor
   };
 
   if (!isLight) {
-    cssVars['--nos-fill'] = highContrast ? 'rgba(255, 255, 255, 0.12)' : 'rgba(226, 235, 248, 0.06)';
-    cssVars['--nos-fill-hover'] = highContrast ? 'rgba(255, 255, 255, 0.2)' : 'rgba(226, 235, 248, 0.105)';
-    cssVars['--nos-fill-active'] = highContrast ? 'rgba(255, 255, 255, 0.28)' : 'rgba(226, 235, 248, 0.15)';
-    cssVars['--nos-input-bg'] = highContrast ? 'rgba(255, 255, 255, 0.1)' : 'rgba(226, 235, 248, 0.065)';
+    cssVars['--nos-fill'] = highContrast ? 'rgba(255, 255, 255, 0.15)' : 'rgba(226, 235, 248, 0.095)';
+    cssVars['--nos-fill-hover'] = highContrast ? 'rgba(255, 255, 255, 0.23)' : 'rgba(226, 235, 248, 0.145)';
+    cssVars['--nos-fill-active'] = highContrast ? 'rgba(255, 255, 255, 0.30)' : 'rgba(226, 235, 248, 0.195)';
+    cssVars['--nos-input-bg'] = highContrast ? 'rgba(255, 255, 255, 0.14)' : 'rgba(226, 235, 248, 0.105)';
+    cssVars['--nos-card-bg'] = highContrast
+      ? `color-mix(in srgb, ${s2} 97%, transparent)`
+      : `color-mix(in srgb, ${s2} 92%, transparent)`;
+    cssVars['--nos-card-elevated'] = highContrast
+      ? `color-mix(in srgb, ${s3} 98%, transparent)`
+      : `color-mix(in srgb, ${s3} 94%, transparent)`;
+    cssVars['--nos-card-hover-bg'] = `color-mix(in srgb, ${s3} 97%, rgba(${glowRgb}, 0.12))`;
+    cssVars['--nos-surface-soft'] = `color-mix(in srgb, ${s1} 90%, transparent)`;
   } else {
-    cssVars['--nos-fill'] = highContrast ? 'rgba(15, 23, 42, 0.09)' : 'rgba(31, 42, 60, 0.05)';
-    cssVars['--nos-fill-hover'] = highContrast ? 'rgba(15, 23, 42, 0.15)' : 'rgba(31, 42, 60, 0.085)';
-    cssVars['--nos-fill-active'] = highContrast ? 'rgba(15, 23, 42, 0.21)' : 'rgba(31, 42, 60, 0.125)';
-    cssVars['--nos-input-bg'] = highContrast ? 'rgba(15, 23, 42, 0.08)' : 'rgba(31, 42, 60, 0.045)';
+    cssVars['--nos-fill'] = highContrast ? 'rgba(15, 23, 42, 0.12)' : 'rgba(31, 42, 60, 0.075)';
+    cssVars['--nos-fill-hover'] = highContrast ? 'rgba(15, 23, 42, 0.18)' : 'rgba(31, 42, 60, 0.12)';
+    cssVars['--nos-fill-active'] = highContrast ? 'rgba(15, 23, 42, 0.24)' : 'rgba(31, 42, 60, 0.165)';
+    cssVars['--nos-input-bg'] = highContrast ? 'rgba(15, 23, 42, 0.11)' : 'rgba(31, 42, 60, 0.065)';
+    cssVars['--nos-card-bg'] = `color-mix(in srgb, ${s2} 94%, #ffffff)`;
+    cssVars['--nos-card-elevated'] = `color-mix(in srgb, ${s2} 97%, #ffffff)`;
+    cssVars['--nos-card-hover-bg'] = '#ffffff';
+    cssVars['--nos-surface-soft'] = `color-mix(in srgb, ${s1} 92%, #ffffff)`;
   }
 
   return {
@@ -327,6 +419,7 @@ export function buildSystemColorTokens(options: BuildTokensOptions): SystemColor
     focusRing,
     surfaces: { s0, s1, s2, s3, s4 },
     semantic,
+    roles,
     ramps: {
       primary: primaryRamp,
       accent: accentRamp,
@@ -335,8 +428,36 @@ export function buildSystemColorTokens(options: BuildTokensOptions): SystemColor
       primaryFgOnPrimary: primaryFgPick.ratio,
       accentFgOnAccent: accentFgPick.ratio,
       primaryOnSurface: contrastRatio(primary, s1),
-      textOnSurface: contrastRatio(meta.textHex, s1),
+      textOnSurface: contrastRatio(onSurface, s1),
+      mutedOnSurface: contrastRatio(onSurfaceMuted, s2),
+      onPrimaryContainer: contrastRatio(onPrimaryContainer, primaryContainer),
+      inverseOnInverse: contrastRatio(inverseOnSurface, inverseSurface),
     },
     cssVars,
   };
+}
+
+/**
+ * Runs a programmatic WCAG 2.1 contrast sweep across all registered nOS themes.
+ */
+export function auditAllThemeTokens(highContrast = false): ThemeContrastAuditEntry[] {
+  return THEME_IDS.map((theme) => {
+    const t = buildSystemColorTokens({ theme, highContrast });
+    const passAllAA =
+      t.wcag.textOnSurface >= 4.5 &&
+      t.wcag.mutedOnSurface >= 4.5 &&
+      t.wcag.primaryFgOnPrimary >= 4.5 &&
+      t.wcag.onPrimaryContainer >= 4.5 &&
+      t.wcag.inverseOnInverse >= 7.0;
+    return {
+      theme,
+      isLight: t.isLight,
+      textOnSurface: t.wcag.textOnSurface,
+      mutedOnSurface: t.wcag.mutedOnSurface,
+      primaryFgOnPrimary: t.wcag.primaryFgOnPrimary,
+      onPrimaryContainer: t.wcag.onPrimaryContainer,
+      inverseOnInverse: t.wcag.inverseOnInverse,
+      passAllAA,
+    };
+  });
 }

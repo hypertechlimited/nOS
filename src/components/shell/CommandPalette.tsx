@@ -724,8 +724,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="nos-glass-strong nos-panel-enter flex max-h-[min(78vh,540px)] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[var(--nos-border-strong)] shadow-2xl"
+        className="nos-glass-strong nos-panel-enter flex max-h-[min(78vh,540px)] w-full max-w-xl flex-col overflow-hidden rounded-[22px] border border-[var(--nos-border-strong)] shadow-2xl"
       >
+        <div className="nos-ai-fluid-bar w-full shrink-0" aria-hidden="true" />
         <div className="flex shrink-0 items-center gap-2.5 border-b border-[var(--nos-border)] px-4 py-3.5">
           <Search className="h-4.5 w-4.5 shrink-0 text-[var(--nos-primary)]" />
           <input

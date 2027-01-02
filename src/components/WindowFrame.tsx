@@ -528,9 +528,9 @@ export const WindowFrame = React.memo<WindowFrameProps>(
         onPointerDown={() => {
           if (!isFocused) onFocus(win.id);
         }}
-        className={`nos-window ${isClosing ? 'pointer-events-none' : ''} ${isFocused ? 'is-focused' : ''} ${
+        className={`nos-window ${isClosing || isMinimizing ? 'pointer-events-none' : 'pointer-events-auto'} ${isFocused ? 'is-focused' : ''} ${
           isInteracting ? 'is-interacting' : ''
-        } ${isMinimizing ? 'pointer-events-none' : ''} ${settings.fluidLighting ? 'is-fluid' : ''}`}
+        } ${settings.fluidLighting ? 'is-fluid' : ''}`}
       >
         {/* Expanded Window Titlebar with Minimize / Expand (+ Snap Overlay) / Close */}
         <div
@@ -539,7 +539,7 @@ export const WindowFrame = React.memo<WindowFrameProps>(
           }`}
           style={{
             zIndex: snapOpen ? 40 : 2,
-            background: isFocused ? 'var(--nos-fill)' : 'transparent',
+            background: isFocused ? 'var(--nos-header-bg)' : 'var(--nos-surface-soft)',
           }}
           onDoubleClick={() => {
             if (!isMobile) onToggleMaximize(win.id);
@@ -776,7 +776,7 @@ export const WindowFrame = React.memo<WindowFrameProps>(
                         className={`flex flex-col items-center gap-1 rounded-lg border p-1.5 transition-colors ${
                           win.snapped === q.id
                             ? 'border-[var(--nos-primary)] bg-[var(--nos-primary)]/18'
-                            : 'border-[var(--nos-border)] bg-[var(--nos-text)]/[0.03] hover:bg-[var(--nos-text)]/[0.08]'
+                            : 'border-[var(--nos-border)] bg-[var(--nos-card-bg)] hover:bg-[var(--nos-card-hover-bg)]'
                         }`}
                       >
                         <span className="grid h-5 w-7 grid-cols-2 grid-rows-2 gap-0.5 rounded-[3px] border border-[var(--nos-border-strong)] bg-black/20 p-0.5">
@@ -816,7 +816,7 @@ export const WindowFrame = React.memo<WindowFrameProps>(
                         className={`flex flex-col items-center gap-1 rounded-xl border p-1.5 transition-colors ${
                           win.snapped === s.id
                             ? 'border-[var(--nos-primary)] bg-[var(--nos-primary)]/18'
-                            : 'border-[var(--nos-border)] bg-[var(--nos-text)]/[0.03] hover:bg-[var(--nos-text)]/[0.08]'
+                            : 'border-[var(--nos-border)] bg-[var(--nos-card-bg)] hover:bg-[var(--nos-card-hover-bg)]'
                         }`}
                       >
                         <span className="grid h-5 w-11 grid-cols-[3fr_2fr] gap-0.5 rounded-[4px] border border-[var(--nos-border-strong)] bg-black/20 p-0.5">
@@ -855,7 +855,7 @@ export const WindowFrame = React.memo<WindowFrameProps>(
                         className={`flex flex-col items-center gap-1 rounded-lg border p-1.5 transition-colors ${
                           win.snapped === col.id
                             ? 'border-[var(--nos-primary)] bg-[var(--nos-primary)]/18'
-                            : 'border-[var(--nos-border)] bg-[var(--nos-text)]/[0.03] hover:bg-[var(--nos-text)]/[0.08]'
+                            : 'border-[var(--nos-border)] bg-[var(--nos-card-bg)] hover:bg-[var(--nos-card-hover-bg)]'
                         }`}
                       >
                         <span className="grid h-4 w-10 grid-cols-3 gap-0.5 rounded-[3px] border border-[var(--nos-border-strong)] bg-black/20 p-0.5">
