@@ -21,3 +21,12 @@ await nos.notify('Ready!', 'success');
 - `nos-host` — Nonce-verified `MessageChannel` / JSON-RPC 2.0 bridge inside nOS.
 - `web` — Pure browser fallback (`localStorage`, `Notification`, `BroadcastChannel`, `fetch`, `geolocation`).
 - `tauri` / `linux` — Ready for native desktop/session HAL bindings.
+
+## Subpath exports
+
+- `@nos/sdk` — full client, protocol, drivers, and compat helpers.
+- `@nos/sdk/protocol` — RPC method map, types, and generated `.d.ts` contract only.
+- `@nos/sdk/drivers` — runtime drivers (`createNosClient`, `createNosHostDriver`, `createWebFallbackDriver`, `detectNosRuntime`) without the compat layer.
+- `@nos/sdk/compat` — `generateNosCompatScript` / `installNosWebCompat` web-compat shim only.
+
+All subpaths re-export the single source of truth in `src/sdk/*`, so the package never drifts from the in-OS SDK.

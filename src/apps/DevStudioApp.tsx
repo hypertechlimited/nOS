@@ -259,6 +259,128 @@ export const DevStudioApp: React.FC<AppRuntimeProps> = ({
     setTab('installed');
   };
 
+  const installBundleFiles = async (args: {
+    appId: string;
+    name: string;
+    shortName: string;
+    description: string;
+    entryPoint: string;
+    integrityHash?: string;
+    manifestJson?: string;
+    files: Array<{ path: string; data: Uint8Array; mime: string; size: number }>;
+  }) => {
+    const { appId } = args;
+    const sdkBytes = new TextEncoder().encode(
+      generateNosSdkClientScript(appId, { includeCompat: compatShim })
+    );
+    const filesWithSdk = [
+      ...args.files
+        .filter((f) => f.path !== 'nos-sdk.js')
+        .map((f) => {
+          if (f.path === args.entryPoint) {
+            const rawHtml = new TextDecoder('utf-8').decode(f.data);
+            const injected = rawHtml.includes('nos-sdk.js')
+              ? rawHtml
+              : injectNosSdkIntoHtml(rawHtml, {
+                  appId,
+                  theme: settings.theme,
+                  scheme,
+                  includeCompat: compatShim,
+                });
+            const data = new TextEncoder().encode(injected);
+            return { ...f, data, size: data.byteLength };
+          }
+          return f;
+        }),
+      {
+        path: 'nos-sdk.js',
+        data: sdkBytes,
+        mime: 'application/javascript; charset=utf-8',
+        size: sdkBytes.byteLength,
+      },
+    ];
+
+    await pwaStore.putBundleFiles(appId, filesWithSdk);
+
+    let serverHosted = false;
+    const totalBytes = filesWithSdk.reduce((s, f) => s + f.size, 0);
+    if (totalBytes <= 10 * 1024 * 1024) {
+      const res = await fetch(`/api/pwa/bundles/${encodeURIComponent(appId)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'nOS' },
+        body: JSON.stringify({
+          files: filesWithSdk.map((f) => ({
+            path: f.path,
+            contentBase64: uint8ToBase64(f.data),
+          })),
+        }),
+      }).catch(() => null);
+      if (res && res.ok) serverHosted = true;
+    }
+
+    const pkg: WrappedPwaPackage = {
+      id: appId,
+      name: args.name,
+      shortName: args.shortName,
+      description: args.description,
+      version: version.trim() || '1.0.0',
+      accent,
+      mode: 'bundle',
+      format: 'nospkg/v2',
+      entryPoint: args.entryPoint,
+      bundleFileCount: filesWithSdk.length,
+      bundleSizeBytes: totalBytes,
+      serverHosted,
+      integrityHash: args.integrityHash,
+      windowOverlay,
+      compatShim,
+      capabilities: caps,
+      manifestJson: args.manifestJson,
+      installedAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    pwaStore.install(pkg);
+    return pkg;
+  };
+
+  const handleInstallProjectBundle = async () => {
+    const encoder = new TextEncoder();
+    const rawFiles = projectFiles
+      .filter((f) => f.path && !f.path.startsWith('node_modules/') && !f.path.startsWith('.git/'))
+      .map((f) => {
+        const data = encoder.encode(f.content ?? '');
+        return { path: f.path, data, mime: guessMimeType(f.path), size: data.byteLength };
+      });
+    if (!rawFiles.some((f) => f.path === 'index.html')) {
+      notify('Project needs an index.html entry point before it can be installed.', 'warning', 'devstudio');
+      return;
+    }
+    setImportBusy(true);
+    try {
+      const summary = await analyzeImportedBundle(rawFiles, appName);
+      const pkg = await installBundleFiles({
+        appId: slugifyAppId(appName || summary.id),
+        name: appName.trim() || summary.name,
+        shortName: (shortName || summary.shortName).slice(0, 16),
+        description: summary.description,
+        entryPoint: summary.entryPoint,
+        integrityHash: summary.integrityHash,
+        manifestJson: summary.manifestJson,
+        files: summary.files,
+      });
+      notify(
+        `Installed project "${pkg.name}" as a native bundle (${pkg.bundleFileCount} files).`,
+        'success',
+        'devstudio'
+      );
+      setTab('installed');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not install project bundle.', 'error', 'devstudio');
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
   const handleProbeUrl = async () => {
     const target = externalUrl.trim();
     if (!/^https?:\/\//i.test(target)) {
@@ -384,72 +506,18 @@ export const DevStudioApp: React.FC<AppRuntimeProps> = ({
     if (!importedBundle) return;
     setImportBusy(true);
     try {
-      const appId = slugifyAppId(appName || importedBundle.id);
-      // Inject nos-sdk.js into bundle so the app speaks nOS native RPC immediately
-      const sdkBytes = new TextEncoder().encode(generateNosSdkClientScript(appId, { includeCompat: compatShim }));
-      const filesWithSdk = [
-        ...importedBundle.files.filter((f) => f.path !== 'nos-sdk.js').map((f) => {
-          if (f.path === importedBundle.entryPoint) {
-            const rawHtml = new TextDecoder('utf-8').decode(f.data);
-            const injected = rawHtml.includes('nos-sdk.js')
-              ? rawHtml
-              : injectNosSdkIntoHtml(rawHtml, {
-                  appId,
-                  theme: settings.theme,
-                  scheme,
-                  includeCompat: compatShim,
-                });
-            const data = new TextEncoder().encode(injected);
-            return { ...f, data, size: data.byteLength };
-          }
-          return f;
-        }),
-        { path: 'nos-sdk.js', data: sdkBytes, mime: 'application/javascript; charset=utf-8', size: sdkBytes.byteLength },
-      ];
-
-      await pwaStore.putBundleFiles(appId, filesWithSdk);
-
-      // Upload to confined server bundle host when signed in & within upload budget
-      let serverHosted = false;
-      const totalBytes = filesWithSdk.reduce((s, f) => s + f.size, 0);
-      if (totalBytes <= 10 * 1024 * 1024) {
-        const res = await fetch(`/api/pwa/bundles/${encodeURIComponent(appId)}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'nOS' },
-          body: JSON.stringify({
-            files: filesWithSdk.map((f) => ({
-              path: f.path,
-              contentBase64: uint8ToBase64(f.data),
-            })),
-          }),
-        }).catch(() => null);
-        if (res && res.ok) serverHosted = true;
-      }
-
-      const pkg: WrappedPwaPackage = {
-        id: appId,
+      const pkg = await installBundleFiles({
+        appId: slugifyAppId(appName || importedBundle.id),
         name: appName.trim() || importedBundle.name,
         shortName: (shortName || importedBundle.shortName).slice(0, 16),
         description: importedBundle.description,
-        version: version.trim() || importedBundle.version,
-        accent,
-        mode: 'bundle',
-        format: 'nospkg/v2',
         entryPoint: importedBundle.entryPoint,
-        bundleFileCount: filesWithSdk.length,
-        bundleSizeBytes: totalBytes,
-        serverHosted,
         integrityHash: importedBundle.integrityHash,
-        windowOverlay,
-        compatShim,
-        capabilities: caps,
         manifestJson: importedBundle.manifestJson,
-        installedAt: Date.now(),
-        updatedAt: Date.now(),
-      };
-      pwaStore.install(pkg);
+        files: importedBundle.files,
+      });
       notify(
-        `Installed "${pkg.name}" (${serverHosted ? 'hosted multi-file runtime' : 'local IndexedDB bundle'}).`,
+        `Installed "${pkg.name}" (${pkg.serverHosted ? 'hosted multi-file runtime' : 'local IndexedDB bundle'}).`,
         'success',
         'devstudio'
       );
@@ -627,13 +695,14 @@ export const DevStudioApp: React.FC<AppRuntimeProps> = ({
           <button
             type="button"
             onClick={() => {
-              if (tab === 'import' && importedBundle) void handleInstallImportedBundle();
+              if (tab === 'editor') void handleInstallProjectBundle();
+              else if (tab === 'import' && importedBundle) void handleInstallImportedBundle();
               else handleInstallWrapped();
             }}
             className="nos-btn nos-btn-primary px-2.5 py-1 text-[11px]"
           >
             <Plus className="h-3.5 w-3.5" />
-            Install to Desktop
+            {tab === 'editor' ? 'Install Project' : 'Install to Desktop'}
           </button>
         </div>
       </div>

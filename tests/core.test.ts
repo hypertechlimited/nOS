@@ -1975,6 +1975,9 @@ import {
   generateNosSdkTypesDts,
   normalizeIncomingBridgeMessage,
 } from '../src/sdk/index.ts';
+import * as nosSdkPackage from '../packages/nos-sdk/src/index.ts';
+import * as nosSdkPackageDrivers from '../packages/nos-sdk/src/drivers.ts';
+import * as nosSdkDriversSource from '../src/sdk/drivers.ts';
 import {
   analyzeImportedBundle,
   buildZipArchive,
@@ -1993,6 +1996,24 @@ describe('Universal Dev SDK v2.1, nospkg/v2 Bundles & CLI', () => {
   it('unifies JSON-RPC 2.0, legacy __nosSdk, and nos-plugin-rpc envelopes and enforces nonce + consent', async () => {
     assert.ok(NOS_RPC_METHODS.length >= 18);
     assert.ok(generateNosSdkTypesDts().includes('export interface NosClient'));
+
+    // @nos/sdk package is a pure re-export of src/sdk (single source of truth):
+    // every subpath in package.json must resolve to a re-export stub, and the
+    // package entrypoint must expose the identical runtime values.
+    const pkg = JSON.parse(
+      fs.readFileSync(path.resolve(process.cwd(), 'packages/nos-sdk/package.json'), 'utf8'),
+    ) as { exports: Record<string, string> };
+    assert.equal(pkg.exports['.'], './src/index.ts');
+    assert.equal(pkg.exports['./protocol'], './src/protocol.ts');
+    assert.equal(pkg.exports['./compat'], './src/compat.ts');
+    assert.equal(pkg.exports['./drivers'], './src/drivers.ts');
+    for (const [subpath, target] of Object.entries(pkg.exports)) {
+      const stub = fs.readFileSync(path.resolve(process.cwd(), 'packages/nos-sdk', target), 'utf8');
+      assert.ok(stub.includes("from '../../../src/sdk/"), `${subpath} must re-export src/sdk`);
+    }
+    assert.equal(nosSdkPackage.createNosClient, nosSdkDriversSource.createNosClient);
+    assert.equal(nosSdkPackageDrivers.createWebFallbackDriver, nosSdkDriversSource.createWebFallbackDriver);
+    assert.equal(nosSdkPackage.generateNosCompatScript, (await import('../src/sdk/compat.ts')).generateNosCompatScript);
 
     const legacyPlugin = normalizeIncomingBridgeMessage({
       type: 'nos-plugin-rpc',
@@ -2091,6 +2112,48 @@ describe('Universal Dev SDK v2.1, nospkg/v2 Bundles & CLI', () => {
       manifestJson: summary.manifestJson,
     });
     assert.equal(env.format, 'nospkg/v2');
+  });
+
+  it('analyzes a DevStudio multi-file project as an installable bundle', async () => {
+    const enc = new TextEncoder();
+    // Shape produced by DevStudio projectFiles -> installBundleFiles:
+    // root index.html entry, sibling assets, and nos.app.json metadata.
+    const projectFiles = [
+      {
+        path: 'index.html',
+        data: enc.encode('<!doctype html><html><head><title>Studio Notes</title></head><body><div id="root"></div></body></html>'),
+        mime: 'text/html',
+        size: 0,
+      },
+      {
+        path: 'assets/app.js',
+        data: enc.encode('window.__nos?.storage.set("ready", true);'),
+        mime: 'application/javascript',
+        size: 0,
+      },
+      {
+        path: 'nos.app.json',
+        data: enc.encode(
+          JSON.stringify({
+            name: 'Studio Notes',
+            shortName: 'StudioNotes',
+            description: 'Built inside DevStudio and installed as a bundle.',
+            version: '2.0.0',
+            accent: '#38bdf8',
+          })
+        ),
+        mime: 'application/json',
+        size: 0,
+      },
+    ].map((f) => ({ ...f, size: f.data.byteLength }));
+
+    const summary = await analyzeImportedBundle(projectFiles, 'Fallback Name');
+    assert.equal(summary.entryPoint, 'index.html');
+    assert.equal(summary.name, 'Studio Notes');
+    assert.equal(summary.version, '2.0.0');
+    assert.ok(summary.files.some((f) => f.path === 'index.html'));
+    assert.ok(summary.files.some((f) => f.path === 'assets/app.js'));
+    assert.ok(summary.integrityHash.length >= 8);
   });
 
   it('evaluates PWA embeddability headers and serves path-confined bundles with SPA fallback', () => {
@@ -2375,5 +2438,3 @@ describe('Expanded Physics, Emotion, Expression & Color Tokenization System', ()
     assert.ok(hc.wcag.primaryOnSurface >= 5);
   });
 });
-
-
