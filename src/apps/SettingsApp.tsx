@@ -17,6 +17,7 @@ import {
   Printer,
   RefreshCw,
   Shield,
+  Sparkles,
   Sun,
   Trash2,
   Upload,
@@ -58,6 +59,7 @@ import {
   PrinterSettingsSection,
   WirelessSettingsSection,
 } from '../components/settings/SystemControlSections';
+import { AiModelsSection } from '../components/settings/AiModelsSection';
 import { AppearanceSection } from '../components/settings/AppearanceSection';
 import { DesignSystemSection } from '../components/settings/DesignSystemSection';
 import { PrivacySecuritySection } from '../components/settings/PrivacySecuritySection';
@@ -104,6 +106,7 @@ type SectionId =
   | 'sound'
   | 'region'
   | 'accessibility'
+  | 'ai'
   | 'privacy'
   | 'runtime'
   | 'account';
@@ -114,6 +117,7 @@ function normalizeTabArg(tab?: string): SectionId {
   if (tab === 'network' || tab === 'bluetooth' || tab === 'wifi' || tab === 'wireless') return 'wireless';
   if (tab === 'printer' || tab === 'printers' || tab === 'devices') return 'printers';
   if (tab === 'a11y' || tab === 'accessibility') return 'accessibility';
+  if (tab === 'ai' || tab === 'llm' || tab === 'models' || tab === 'byok' || tab === 'bot') return 'ai';
   if (tab === 'security' || tab === 'privacy' || tab === 'agent') return 'privacy';
   if (tab === 'trackpad' || tab === 'mouse') return 'mouse';
   if (tab === 'input' || tab === 'keyboard') return 'keyboard';
@@ -361,6 +365,7 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
       items: [
         { id: 'region', label: 'Date & Time', icon: Clock3 },
         { id: 'accessibility', label: 'Accessibility & Alerts', icon: Accessibility },
+        { id: 'ai', label: 'AI & Models (BYOK)', icon: Sparkles },
         { id: 'privacy', label: 'Privacy & Agent Guard', icon: Lock },
         { id: 'runtime', label: 'Runtime & PWA', icon: Cpu },
         { id: 'account', label: 'Avatar & Account', icon: Shield },
@@ -1027,6 +1032,8 @@ export const SettingsApp: React.FC<AppRuntimeProps> = ({
               <TypographyMotionSection settings={settings} updateSettings={updateSettings} />
             </div>
           )}
+
+          {section === 'ai' && <AiModelsSection notify={notify} />}
 
           {section === 'privacy' && (
             <PrivacySecuritySection
