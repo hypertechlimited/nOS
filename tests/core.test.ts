@@ -2093,6 +2093,48 @@ describe('Universal Dev SDK v2.1, nospkg/v2 Bundles & CLI', () => {
     assert.equal(env.format, 'nospkg/v2');
   });
 
+  it('analyzes a DevStudio multi-file project as an installable bundle', async () => {
+    const enc = new TextEncoder();
+    // Shape produced by DevStudio projectFiles -> installBundleFiles:
+    // root index.html entry, sibling assets, and nos.app.json metadata.
+    const projectFiles = [
+      {
+        path: 'index.html',
+        data: enc.encode('<!doctype html><html><head><title>Studio Notes</title></head><body><div id="root"></div></body></html>'),
+        mime: 'text/html',
+        size: 0,
+      },
+      {
+        path: 'assets/app.js',
+        data: enc.encode('window.__nos?.storage.set("ready", true);'),
+        mime: 'application/javascript',
+        size: 0,
+      },
+      {
+        path: 'nos.app.json',
+        data: enc.encode(
+          JSON.stringify({
+            name: 'Studio Notes',
+            shortName: 'StudioNotes',
+            description: 'Built inside DevStudio and installed as a bundle.',
+            version: '2.0.0',
+            accent: '#38bdf8',
+          })
+        ),
+        mime: 'application/json',
+        size: 0,
+      },
+    ].map((f) => ({ ...f, size: f.data.byteLength }));
+
+    const summary = await analyzeImportedBundle(projectFiles, 'Fallback Name');
+    assert.equal(summary.entryPoint, 'index.html');
+    assert.equal(summary.name, 'Studio Notes');
+    assert.equal(summary.version, '2.0.0');
+    assert.ok(summary.files.some((f) => f.path === 'index.html'));
+    assert.ok(summary.files.some((f) => f.path === 'assets/app.js'));
+    assert.ok(summary.integrityHash.length >= 8);
+  });
+
   it('evaluates PWA embeddability headers and serves path-confined bundles with SPA fallback', () => {
     assert.equal(evaluateEmbeddabilityHeaders({ 'X-Frame-Options': 'DENY' }).embeddable, false);
     assert.equal(evaluateEmbeddabilityHeaders({ 'X-Frame-Options': 'SAMEORIGIN' }).embeddable, false);
@@ -2375,5 +2417,4 @@ describe('Expanded Physics, Emotion, Expression & Color Tokenization System', ()
     assert.ok(hc.wcag.primaryOnSurface >= 5);
   });
 });
-
 
