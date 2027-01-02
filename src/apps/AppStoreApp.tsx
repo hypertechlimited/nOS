@@ -4,8 +4,10 @@ import {
   CheckCircle2,
   Download,
   ExternalLink,
+  Globe,
   Layers,
   Play,
+  RefreshCw,
   Search,
   Sparkles,
   Star,
@@ -30,10 +32,19 @@ import {
   type StoreRatingSortMode,
 } from '../lib/storeCatalog';
 import { auditWrappedPackage } from '../lib/securityScanner';
+import { slugifyAppId } from '../lib/pwaManifestValidator';
 import { vfsMoveToTrash, vfsReadJson, vfsWriteText } from '../lib/vfs';
 import { antivirusService } from '../services/antivirusService';
 import { nativeKernel } from '../services/kernel';
 import { pwaStore } from '../services/pwaStore';
+import {
+  buildWrappedPackageFromCatalogEntry,
+  fetchPwaCatalog,
+  fetchPwaManifestForEntry,
+  pwaCatalogSearchFilter,
+  resolvePwaStartUrl,
+  type PwaCatalogEntry,
+} from '../services/pwaCatalog';
 import { AppIconBadge } from '../components/AppIconBadge';
 import { ExpressiveCard, OsSwitch, ShapeIcon } from '../components/ui/ExpressiveControls';
 import type { AppId, AppRuntimeProps, KernelCapability } from '../types/os';
@@ -73,12 +84,17 @@ export const AppStoreApp: React.FC<AppRuntimeProps> = ({
   notify,
   playSound,
 }) => {
-  const [tab, setTab] = useState<'applets' | 'native' | 'installed'>('applets');
+  const [tab, setTab] = useState<'applets' | 'pwa' | 'native' | 'installed'>('applets');
   const [category, setCategory] = useState<FilterTab>('All');
   const [ratingSort, setRatingSort] = useState<StoreRatingSortMode>('default');
   const [selectedCapabilities, setSelectedCapabilities] = useState<KernelCapability[]>([]);
   const [query, setQuery] = useState('');
   const [installed, setInstalled] = useState<InstalledAppletRecord[]>([]);
+  const [pwaEntries, setPwaEntries] = useState<PwaCatalogEntry[]>([]);
+  const [pwaInstalled, setPwaInstalled] = useState<string[]>([]);
+  const [pwaBusyId, setPwaBusyId] = useState<string | null>(null);
+  const [pwaLoadError, setPwaLoadError] = useState<string | null>(null);
+  const [customPwaUrl, setCustomPwaUrl] = useState('');
   const [reviews, setReviews] = useState<StoreAppletReview[]>([]);
   const [draftReviewId, setDraftReviewId] = useState<string | null>(null);
   const [draftComment, setDraftComment] = useState('');
@@ -126,6 +142,24 @@ export const AppStoreApp: React.FC<AppRuntimeProps> = ({
   useEffect(() => {
     void loadInstalled();
   }, [loadInstalled]);
+
+  const syncPwaCatalog = useCallback(async () => {
+    try {
+      const entries = await fetchPwaCatalog();
+      setPwaEntries(entries);
+      setPwaLoadError(null);
+    } catch (err) {
+      setPwaLoadError(err instanceof Error ? err.message : 'Could not load the PWA catalog.');
+    }
+    setPwaInstalled(pwaStore.list().filter((p) => p.mode === 'url').map((p) => p.id));
+  }, []);
+
+  useEffect(() => {
+    void syncPwaCatalog();
+    return pwaStore.subscribe(() => {
+      setPwaInstalled(pwaStore.list().filter((p) => p.mode === 'url').map((p) => p.id));
+    });
+  }, [syncPwaCatalog]);
 
   const installedIds = useMemo(() => new Set(installed.map((i) => i.id)), [installed]);
 
@@ -274,6 +308,74 @@ export const AppStoreApp: React.FC<AppRuntimeProps> = ({
     playSound('click');
   };
 
+  const filteredPwaEntries = useMemo(
+    () => pwaCatalogSearchFilter(pwaEntries, query, tab === 'pwa' ? category : null),
+    [pwaEntries, query, category, tab]
+  );
+
+  const handleInstallPwa = async (entry: PwaCatalogEntry) => {
+    setPwaBusyId(entry.id);
+    try {
+      const startUrl = resolvePwaStartUrl(entry);
+      const audit = auditWrappedPackage({
+        id: entry.id,
+        name: entry.name,
+        mode: 'url',
+        url: startUrl,
+        capabilities: entry.capabilities,
+      });
+      const decision = await antivirusService.scanIncomingPayload(
+        `${entry.id}.url`,
+        startUrl,
+        'appstore',
+        'home:/Applications'
+      );
+      if (!decision.allowed) {
+        playSound('error');
+        notify(
+          `Blocked unsafe PWA "${entry.name}" — moved to Quarantine Vault.`,
+          'error',
+          'security'
+        );
+        return;
+      }
+      if (audit.riskLevel === 'high') {
+        notify(
+          `Installed "${entry.name}" with elevated permissions (${audit.highRiskCapabilities.join(', ')}).`,
+          'warning',
+          'security'
+        );
+      }
+      let manifest;
+      try {
+        manifest = await fetchPwaManifestForEntry(entry);
+      } catch {
+        manifest = undefined; // manifest is optional; the start URL still installs
+      }
+      const pkg = buildWrappedPackageFromCatalogEntry(entry, manifest);
+      nativeKernel.grantCapabilities(pkg.id, pkg.capabilities);
+      pwaStore.install(pkg);
+      setPwaInstalled((prev) => (prev.includes(pkg.id) ? prev : [...prev, pkg.id]));
+      playSound('sync');
+      notify(`Installed PWA "${entry.name}" — launches inside nOS with the SDK bridge.`, 'success', 'appstore');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'PWA installation failed.', 'error', 'appstore');
+    } finally {
+      setPwaBusyId(null);
+    }
+  };
+
+  const handleLaunchPwa = (id: string) => {
+    openApp('webapp', { webappPkgId: id });
+  };
+
+  const handleUninstallPwa = (entry: PwaCatalogEntry) => {
+    pwaStore.uninstall(entry.id);
+    setPwaInstalled((prev) => prev.filter((id) => id !== entry.id));
+    playSound('trash');
+    notify(`Uninstalled PWA "${entry.name}".`, 'info', 'appstore');
+  };
+
   const toggleCapabilityTag = (cap: KernelCapability) => {
     setSelectedCapabilities((prev) =>
       prev.includes(cap) ? prev.filter((c) => c !== cap) : [...prev, cap]
@@ -336,8 +438,9 @@ export const AppStoreApp: React.FC<AppRuntimeProps> = ({
           {(
             [
               ['applets', 'Web Applets', Sparkles],
+              ['pwa', 'PWA Apps', Globe],
               ['native', 'Native Apps', Layers],
-              ['installed', `Installed (${installed.length})`, CheckCircle2],
+              ['installed', `Installed (${installed.length + pwaInstalled.length})`, CheckCircle2],
             ] as const
           ).map(([id, label, Icon]) => (
             <button
@@ -668,6 +771,168 @@ export const AppStoreApp: React.FC<AppRuntimeProps> = ({
               </div>
             )}
           </>
+        )}
+
+        {tab === 'pwa' && (
+          <div className="space-y-3">
+            <div
+              style={{ borderColor: 'var(--nos-border)', background: 'var(--nos-fill)' }}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5"
+            >
+              <div className="min-w-0">
+                <div className="font-semibold text-[var(--nos-text)]">Progressive Web Apps</div>
+                <div className="text-[10px] text-[var(--nos-muted)]">
+                  Real PWAs installed by URL/manifest. They launch in the Web App host with the live nOS SDK bridge and your granted capabilities.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void syncPwaCatalog()}
+                className="nos-btn shrink-0 py-1 px-2 text-[11px]"
+                title="Refresh PWA catalog"
+              >
+                <RefreshCw className="h-3.5 w-3.5" /> Refresh
+              </button>
+            </div>
+
+            {pwaLoadError && (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/12 px-3 py-2 text-[11px] text-amber-200">
+                {pwaLoadError}
+              </div>
+            )}
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const url = customPwaUrl.trim();
+                if (!url) return;
+                void handleInstallPwa({
+                  id: `pwa-${slugifyAppId(new URL(url).hostname)}`,
+                  name: new URL(url).hostname,
+                  tagline: 'Custom PWA installed by URL',
+                  developer: 'Custom',
+                  version: '1.0.0',
+                  url,
+                  category: 'Utilities',
+                  tags: ['custom'],
+                  accent: '#3b82f6',
+                  capabilities: ['storage'],
+                  embed: 'unknown',
+                });
+                setCustomPwaUrl('');
+              }}
+              className="flex flex-wrap items-center gap-2"
+            >
+              <input
+                type="url"
+                value={customPwaUrl}
+                onChange={(e) => setCustomPwaUrl(e.target.value)}
+                placeholder="https://example.com/ — install any PWA by URL"
+                aria-label="PWA URL to install"
+                className="nos-input min-w-[200px] flex-1 py-1.5 px-2.5 text-xs"
+              />
+              <button type="submit" className="nos-btn nos-btn-primary shrink-0 py-1.5 px-3 text-[11px]">
+                <Download className="h-3.5 w-3.5" /> Install by URL
+              </button>
+            </form>
+
+            {filteredPwaEntries.length === 0 ? (
+              <div
+                style={{ borderColor: 'var(--nos-border)', background: 'var(--nos-fill)' }}
+                className="rounded-2xl border p-8 text-center"
+              >
+                <p className="text-xs font-medium text-[var(--nos-text)]">
+                  No PWAs match &ldquo;{query}&rdquo;
+                </p>
+                <button type="button" onClick={() => setQuery('')} className="nos-btn mt-3 px-3 py-1 text-xs">
+                  Clear search
+                </button>
+              </div>
+            ) : (
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                {filteredPwaEntries.map((entry) => {
+                  const isInst = pwaInstalled.includes(entry.id);
+                  const busy = pwaBusyId === entry.id;
+                  return (
+                    <ExpressiveCard key={entry.id} className="p-3.5">
+                      <div className="flex items-start gap-3">
+                        <div
+                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white"
+                          style={{ background: entry.accent }}
+                        >
+                          <Globe className="h-5 w-5" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate font-semibold text-[var(--nos-text)]">{entry.name}</span>
+                            {entry.featured && (
+                              <span className="rounded-full bg-amber-400/20 px-1.5 py-0.5 text-[9px] font-semibold text-amber-300">
+                                Featured
+                              </span>
+                            )}
+                            <span className="rounded-full px-1.5 py-0.5 text-[9px] font-medium" style={{ background: 'var(--nos-fill)', color: 'var(--nos-muted)' }}>
+                              {entry.category}
+                            </span>
+                          </div>
+                          <div className="truncate text-[11px] text-[var(--nos-muted)]">{entry.tagline}</div>
+                          <div className="mt-0.5 truncate font-mono-tabular text-[10px] text-[var(--nos-muted)]">
+                            {resolvePwaStartUrl(entry)} · v{entry.version} · {entry.developer}
+                          </div>
+                          {entry.description && (
+                            <p className="mt-1 line-clamp-2 text-[11px] text-[var(--nos-muted)]">{entry.description}</p>
+                          )}
+                          <div className="mt-1.5 flex flex-wrap gap-1">
+                            {entry.capabilities.map((cap) => (
+                              <span key={cap} className="rounded-md px-1.5 py-0.5 font-mono-tabular text-[9px]" style={{ background: 'var(--nos-fill)', color: 'var(--nos-muted)' }}>
+                                {cap}
+                              </span>
+                            ))}
+                            {entry.tags.slice(0, 3).map((tag) => (
+                              <span key={tag} className="rounded-md px-1.5 py-0.5 text-[9px]" style={{ background: 'var(--nos-fill)', color: 'var(--nos-muted)' }}>
+                                #{tag}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--nos-border)] pt-2.5">
+                        {isInst ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleLaunchPwa(entry.id)}
+                              className="nos-btn nos-btn-primary flex-1 whitespace-nowrap py-1 text-[11px]"
+                            >
+                              <Play className="h-3.5 w-3.5" /> Launch
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleUninstallPwa(entry)}
+                              className="nos-btn py-1 px-2.5 text-[11px] text-[var(--nos-text-danger)]"
+                              title={`Uninstall ${entry.name}`}
+                              aria-label={`Uninstall ${entry.name}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleInstallPwa(entry)}
+                            className="nos-btn nos-btn-primary w-full whitespace-nowrap py-1.5 text-[11px]"
+                          >
+                            <Download className="h-3.5 w-3.5" /> {busy ? 'Installing…' : 'Install PWA'}
+                          </button>
+                        )}
+                      </div>
+                    </ExpressiveCard>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         )}
 
         {tab === 'native' && (
